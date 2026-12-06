@@ -218,7 +218,7 @@ export function Player({
       return;
     }
 
-    video.muted = true;
+    video.muted = false;
     audio.src = alternateAudio.url;
     audio.volume = audioPrefsRef.current.volume;
     audio.muted = audioPrefsRef.current.muted;
@@ -238,7 +238,19 @@ export function Player({
         audio.playbackRate = video.playbackRate;
       }
       if (video.paused && !audio.paused) audio.pause();
-      else if (!video.paused && audio.paused) void audio.play().catch(() => undefined);
+      else if (!video.paused && audio.paused) {
+        void audio
+          .play()
+          .then(() => {
+            // Only mute the movie once the alternate track is really audible.
+            if (videoRef.current) videoRef.current.muted = true;
+          })
+          .catch(() => {
+            // Autoplay blocked or the file failed: keep the movie audible.
+            if (videoRef.current) videoRef.current.muted = audioPrefsRef.current.muted;
+          });
+      }
+      if (!audio.paused) video.muted = true;
     };
 
     const timer = window.setInterval(sync, 500);
@@ -755,7 +767,15 @@ export function Player({
         ) : null}
       </div>
 
-      <audio ref={alternateAudioRef} className="alternate-audio" aria-hidden="true" />
+      <audio
+        ref={alternateAudioRef}
+        className="alternate-audio"
+        aria-hidden="true"
+        onError={() => {
+          const video = videoRef.current;
+          if (video) video.muted = audioPrefsRef.current.muted;
+        }}
+      />
 
       <div className="player-controls" role="group" aria-label="Player controls">
         <button
