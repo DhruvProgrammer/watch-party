@@ -71,3 +71,22 @@ export function setAudioDelay(value: number): void {
     // private mode: the delay still applies for this session
   }
 }
+
+const SUBTITLE_OFFSET_KEY = "wp:subtitleOffset";
+
+export function getSubtitleOffset(): number {
+  try {
+    const value = Number(localStorage.getItem(SUBTITLE_OFFSET_KEY));
+    return Number.isFinite(value) ? Math.max(-86_400, Math.min(86_400, value)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setSubtitleOffset(value: number): void {
+  try {
+    localStorage.setItem(SUBTITLE_OFFSET_KEY, String(value));
+  } catch {
+    // private mode: the offset still applies for this session
+  }
+}
