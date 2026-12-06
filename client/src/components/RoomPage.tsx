@@ -268,6 +268,9 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               onToggleCam={() => void media.toggleCam()}
               active={connection === "online"}
               subtitles={subtitles}
+              embeddedSubtitles={room.embeddedSubtitles}
+              subtitleReady={subtitleReady}
+              onRequestSubtitle={requestSubtitle}
               selectAudioLanguage={selectAudioLanguage}
               alternateAudio={alternateAudio}
             />
