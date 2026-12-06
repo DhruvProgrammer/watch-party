@@ -38,4 +38,15 @@ describe("parseSubtitleTracks", () => {
       { index: 1, language: "hin", title: "" },
     ]);
   });
+
+  it("skips bitmap subtitles but keeps ffmpeg ordinals", () => {
+    const tracks = parseSubtitleTracks({
+      streams: [
+        { codec_type: "subtitle", codec_name: "hdmv_pgs_subtitle", tags: { language: "eng" } },
+        { codec_type: "subtitle", codec_name: "subrip", tags: { language: "eng", title: "English" } },
+        { codec_type: "subtitle", codec_name: "dvd_subtitle", tags: { language: "eng" } },
+      ],
+    });
+    expect(tracks).toEqual([{ index: 1, language: "eng", title: "English" }]);
+  });
 });
