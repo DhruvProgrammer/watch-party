@@ -10,8 +10,10 @@ import { loadConfig, type AppConfig } from "./config.ts";
 import { RoomManager } from "./rooms.ts";
 import { KeyedRateLimiter } from "./rateLimit.ts";
 import { registerSocketHandlers, type WatchServer } from "./socketHandlers.ts";
+import { clearRoomSubtitles, subtitleFile } from "./subtitles.ts";
 import { createTurnCredentials } from "./turnCredentials.ts";
 import { publicMembers, publicState } from "./syncEngine.ts";
+import { validateRoomId } from "./validate.ts";
 
 export interface WatchApp {
   app: Express;
@@ -136,6 +138,29 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
     res.json({ iceServers, ttlSeconds: config.turnTtlSeconds } satisfies TurnCredentials);
   });
 
+  app.get("/api/subtitles/:roomId/:file", (req, res) => {
+    const roomId = validateRoomId(req.params.roomId);
+    const match = /^(\d{1,2})\.vtt$/.exec(req.params.file);
+    if (!roomId || !match) {
+      res.status(400).end();
+      return;
+    }
+    const trackIndex = Number(match[1]);
+    const room = rooms.get(roomId);
+    if (!room || !room.embeddedSubtitles.some((track) => track.index === trackIndex)) {
+      res.status(404).end();
+      return;
+    }
+    const file = subtitleFile(roomId, trackIndex);
+    if (!existsSync(file)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.sendFile(file);
+  });
+
   const clientDist = config.clientDist ? resolve(config.clientDist) : null;
   if (clientDist && existsSync(clientDist)) {
     app.use(express.static(clientDist, { index: false, maxAge: "1h" }));
@@ -146,7 +171,8 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
   }
 
   const sweeper = setInterval(() => {
-    const { changed } = rooms.sweep();
+    const { changed, deleted } = rooms.sweep();
+    for (const roomId of deleted) void clearRoomSubtitles(roomId);
     for (const room of changed) {
       io.to(room.roomId).emit("room:state", publicState(room, nowMs()), nowMs());
       io.to(room.roomId).emit("room:members", publicMembers(room));

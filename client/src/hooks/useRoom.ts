@@ -26,6 +26,7 @@ export interface RoomController {
   joinError: string | null;
   selfId: string;
   clock: ClockSync;
+  subtitleReady: Record<number, { url?: string; error?: string }>;
   control: (action: "play" | "pause" | "seek", position?: number) => Promise<ControlAck>;
   setVideo: (url: string) => Promise<ControlAck>;
   reportBufferStart: () => void;
@@ -37,6 +38,9 @@ export interface RoomController {
   setMediaState: (micOn: boolean, camOn: boolean) => void;
   sendSignal: (to: string, kind: SignalKind, payload: unknown) => void;
   selectAudioLanguage: (language: string) => void;
+  requestSubtitle: (
+    trackIndex: number,
+  ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
   onSignal: (handler: SignalHandler) => () => void;
   leave: () => void;
   dismissNotice: (id: string) => void;
@@ -63,6 +67,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
   const [connection, setConnection] = useState<ConnectionStatus>("connecting");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [selfId, setSelfId] = useState<string>(() => getClientId());
+  const [subtitleReady, setSubtitleReady] = useState<Record<number, { url?: string; error?: string }>>({});
 
   const applyState = useCallback((next: RoomState, force = false): void => {
     if (!force) {
@@ -160,6 +165,12 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     const onSignal = (message: SignalMessage): void => {
       for (const handler of signalHandlersRef.current) handler(message);
     };
+    const onSubtitleReady = (payload: { trackIndex: number; url?: string; error?: string }): void => {
+      setSubtitleReady((previous) => ({
+        ...previous,
+        [payload.trackIndex]: { url: payload.url, error: payload.error },
+      }));
+    };
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
@@ -171,6 +182,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     socket.on("room:notice", onNotice);
     socket.on("clock:pong", onPong);
     socket.on("signal", onSignal);
+    socket.on("subtitle:ready", onSubtitleReady);
 
     return () => {
       socket.off("connect", onConnect);
@@ -183,6 +195,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
       socket.off("room:notice", onNotice);
       socket.off("clock:pong", onPong);
       socket.off("signal", onSignal);
+      socket.off("subtitle:ready", onSubtitleReady);
       if (clockTimerRef.current !== null) window.clearInterval(clockTimerRef.current);
       for (const timer of noticeTimersRef.current.values()) window.clearTimeout(timer);
       noticeTimersRef.current.clear();
@@ -261,6 +274,14 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
   const selectAudioLanguage = useCallback((language: string): void => {
     socketRef.current?.emit("audio:select", { language });
   }, []);
+  const requestSubtitle = useCallback(
+    (trackIndex: number): Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }> => {
+      const socket = socketRef.current;
+      if (!socket?.connected) return Promise.resolve({ ok: false, error: "Not connected." });
+      return new Promise((resolve) => socket.emit("subtitle:extract", { trackIndex }, resolve));
+    },
+    [],
+  );
   const onSignal = useCallback((handler: SignalHandler): (() => void) => {
     signalHandlersRef.current.add(handler);
     return () => signalHandlersRef.current.delete(handler);
@@ -281,6 +302,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     joinError,
     selfId,
     clock: clockRef.current,
+    subtitleReady,
     control,
     setVideo,
     reportBufferStart,
@@ -292,6 +314,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     setMediaState,
     sendSignal,
     selectAudioLanguage,
+    requestSubtitle,
     onSignal,
     leave,
     dismissNotice,

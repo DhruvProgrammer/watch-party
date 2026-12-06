@@ -5,10 +5,20 @@ import { devices, expect, test, type Page } from "@playwright/test";
 
 let fixtureServer: Server;
 let videoUrl = "";
+let subsVideoUrl = "";
 
 test.beforeAll(async () => {
-  const file = readFileSync(new URL("./fixtures/sample.webm", import.meta.url));
+  const fixtures = new Map<string, Buffer>([
+    ["/sample.webm", readFileSync(new URL("./fixtures/sample.webm", import.meta.url))],
+    ["/sample-subs.webm", readFileSync(new URL("./fixtures/sample-subs.webm", import.meta.url))],
+  ]);
   fixtureServer = createServer((req, res) => {
+    const file = fixtures.get((req.url ?? "").split("?")[0] ?? "");
+    if (!file) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const range = req.headers.range;
     if (range) {
       const match = /bytes=(\d*)-(\d*)/.exec(range);
@@ -34,6 +44,7 @@ test.beforeAll(async () => {
   const address = fixtureServer.address();
   const port = typeof address === "object" && address ? address.port : 0;
   videoUrl = `http://127.0.0.1:${port}/sample.webm`;
+  subsVideoUrl = `http://127.0.0.1:${port}/sample-subs.webm`;
 });
 
 test.afterAll(() => {
@@ -249,6 +260,40 @@ test("local subtitles load for one user and are not synced", async ({ browser })
     .poll(() => video.evaluate((element: HTMLVideoElement) => element.textTracks[0]?.cues?.length ?? 0))
     .toBeGreaterThan(0);
   expect(await video.evaluate((element: HTMLVideoElement) => element.textTracks[0]?.mode)).toBe("showing");
+  expect(
+    await bob.locator("video.player-video").evaluate((element: HTMLVideoElement) => element.textTracks.length),
+  ).toBe(0);
+
+  await first.close();
+  await second.close();
+});
+
+test("embedded subtitles extract from the video and show only for the requester", async ({ browser }) => {
+  const first = await browser.newContext();
+  const second = await browser.newContext();
+  const alice = await first.newPage();
+  const bob = await second.newPage();
+  const roomId = await createRoom(alice, "Alice");
+  await enterRoom(bob, roomId, "Bob");
+
+  await alice.getByLabel("Direct video link").fill(subsVideoUrl);
+  await alice.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(alice.locator("video.player-video")).toBeVisible();
+
+  await alice.getByRole("button", { name: "Settings" }).click();
+  await expect(alice.getByText("Embedded tracks")).toBeVisible({ timeout: 20_000 });
+  await alice.getByRole("button", { name: "Extract" }).first().click();
+  await expect(alice.getByRole("button", { name: "Show" }).first()).toBeVisible({ timeout: 40_000 });
+  await alice.getByRole("button", { name: "Show" }).first().click();
+  await alice.keyboard.press("Escape");
+
+  await expect
+    .poll(() =>
+      alice
+        .locator("video.player-video")
+        .evaluate((element: HTMLVideoElement) => element.textTracks[0]?.cues?.length ?? 0),
+    )
+    .toBeGreaterThan(0);
   expect(
     await bob.locator("video.player-video").evaluate((element: HTMLVideoElement) => element.textTracks.length),
   ).toBe(0);

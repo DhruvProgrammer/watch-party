@@ -1,0 +1,118 @@
+import { spawn } from "node:child_process";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { EmbeddedSubtitle } from "../../shared/protocol.ts";
+
+const BASE_DIR = join(tmpdir(), "watch-party-subtitles");
+
+export function subtitleDir(roomId: string): string {
+  return join(BASE_DIR, roomId);
+}
+
+export function subtitleFile(roomId: string, trackIndex: number): string {
+  return join(subtitleDir(roomId), `${trackIndex}.vtt`);
+}
+
+export function subtitleUrl(roomId: string, trackIndex: number): string {
+  return `/api/subtitles/${roomId}/${trackIndex}.vtt`;
+}
+
+/** Parse ffprobe JSON into the subtitle tracks a user could pick. */
+export function parseSubtitleTracks(payload: unknown): EmbeddedSubtitle[] {
+  if (!payload || typeof payload !== "object") return [];
+  const streams = (payload as { streams?: unknown }).streams;
+  if (!Array.isArray(streams)) return [];
+  const tracks: EmbeddedSubtitle[] = [];
+  for (const stream of streams) {
+    if (!stream || typeof stream !== "object") continue;
+    const entry = stream as { codec_type?: unknown; tags?: Record<string, unknown> };
+    if (entry.codec_type !== "subtitle") continue;
+    const language = typeof entry.tags?.language === "string" ? entry.tags.language.slice(0, 12) : "";
+    const title = typeof entry.tags?.title === "string" ? entry.tags.title.slice(0, 80) : "";
+    tracks.push({ index: tracks.length, language, title });
+    if (tracks.length >= 8) break;
+  }
+  return tracks;
+}
+
+function run(command: string, args: string[], timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            child.kill("SIGKILL");
+            reject(new Error(`${command} timed out`));
+          }, timeoutMs)
+        : null;
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => {
+      if (timer) clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`${command} exited ${code}: ${stderr.slice(-400)}`));
+    });
+  });
+}
+
+/** Metadata only: ffprobe reads the header, not the whole file. */
+export async function probeSubtitleTracks(url: string, timeoutMs = 20_000): Promise<EmbeddedSubtitle[]> {
+  const output = await run(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_type:stream_tags=language,title",
+      "-of",
+      "json",
+      url,
+    ],
+    timeoutMs,
+  );
+  return parseSubtitleTracks(JSON.parse(output));
+}
+
+/**
+ * Extract one subtitle track to WebVTT. This can read the whole remote file,
+ * so the caller decides when to run it and caches the result.
+ */
+export async function extractSubtitle(
+  url: string,
+  trackIndex: number,
+  outFile: string,
+  timeoutMs = 0,
+): Promise<void> {
+  await mkdir(dirname(outFile), { recursive: true });
+  await run(
+    "ffmpeg",
+    ["-hide_banner", "-loglevel", "error", "-y", "-i", url, "-map", `0:s:${trackIndex}`, "-c:s", "webvtt", outFile],
+    timeoutMs,
+  );
+  const info = await stat(outFile);
+  if (info.size === 0) throw new Error("empty subtitle file");
+}
+
+export async function clearRoomSubtitles(roomId: string): Promise<void> {
+  await rm(subtitleDir(roomId), { recursive: true, force: true });
+}
+
+export async function subtitleExists(roomId: string, trackIndex: number): Promise<boolean> {
+  try {
+    const info = await stat(subtitleFile(roomId, trackIndex));
+    return info.size > 0;
+  } catch {
+    return false;
+  }
+}

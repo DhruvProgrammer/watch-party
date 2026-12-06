@@ -15,6 +15,14 @@ import { KeyedRateLimiter, TokenBucket } from "./rateLimit.ts";
 import type { RoomManager } from "./rooms.ts";
 import { isSignalKind, isValidSignalPayload } from "./signaling.ts";
 import {
+  clearRoomSubtitles,
+  extractSubtitle,
+  probeSubtitleTracks,
+  subtitleExists,
+  subtitleFile,
+  subtitleUrl,
+} from "./subtitles.ts";
+import {
   addChat,
   addMember,
   applyControl,
@@ -28,6 +36,7 @@ import {
   skipBuffering,
   startBuffering,
   selectAudioLanguage,
+  setEmbeddedSubtitles,
   updateMedia,
   type Member,
   type RoomCore,
@@ -100,13 +109,15 @@ export function registerSocketHandlers(
   config: AppConfig,
   now: () => number = Date.now,
 ): void {
-  const joinLimiter = new KeyedRateLimiter(30, 2);
-  const createLimiter = new KeyedRateLimiter(5, 0.2);
+  const joinLimiter = new KeyedRateLimiter(30, 2);  const createLimiter = new KeyedRateLimiter(5, 0.2);
   const ipChatLimiter = new KeyedRateLimiter(240, 120);
   const ipControlLimiter = new KeyedRateLimiter(240, 120);
   const ipVideoLimiter = new KeyedRateLimiter(30, 5);
   const ipMiscLimiter = new KeyedRateLimiter(120, 60);
   const ipSignalLimiter = new KeyedRateLimiter(600, 300);
+  /** roomId:trackIndex -> running extraction. Capped so one room can't saturate the CPU. */
+  const subtitleJobs = new Map<string, Promise<void>>();
+  const MAX_SUBTITLE_JOBS = 2;
   const buckets = new WeakMap<
     WatchSocket,
     {
@@ -348,6 +359,17 @@ export function registerSocketHandlers(
       commit(result.room);
       notice(room.roomId, `${member.name} loaded a new video`, "info");
       respond(ack, { ok: true, state: publicState(result.room, now()) });
+
+      // Metadata probe is cheap; extraction only starts when someone asks for a track.
+      void clearRoomSubtitles(room.roomId);
+      void probeSubtitleTracks(validation.url)
+        .then((tracks) => {
+          const current = rooms.get(room.roomId);
+          if (!current || current.videoUrl !== validation.url) return;
+          const next = setEmbeddedSubtitles(current, tracks, now());
+          if (next.version !== current.version) commit(next);
+        })
+        .catch(() => undefined);
     });
 
     socket.on("video:loaded", (payload) => {
@@ -512,6 +534,67 @@ export function registerSocketHandlers(
       if (next.version === room.version) return;
       commit(next);
       notice(next.roomId, `${member.name} switched the audio language`, "info");
+    });
+
+    socket.on("subtitle:extract", (payload, ack) => {
+      const room = roomOf(socket);
+      const member = memberOf(socket);
+      if (!room || !member || !room.videoUrl) {
+        respond(ack, { ok: false, error: "Join a room with a video first." });
+        return;
+      }
+      if (!buckets.get(socket)!.misc.tryRemove()) {
+        respond(ack, { ok: false, error: "Slow down a little." });
+        return;
+      }
+      if (!isPlainObject(payload) || !isFiniteNumber(payload.trackIndex)) {
+        respond(ack, { ok: false, error: "Bad request." });
+        return;
+      }
+      const trackIndex = Math.trunc(payload.trackIndex);
+      if (!room.embeddedSubtitles.some((track) => track.index === trackIndex)) {
+        respond(ack, { ok: false, error: "That subtitle track no longer exists." });
+        return;
+      }
+      const roomId = room.roomId;
+      const videoUrl = room.videoUrl;
+      void (async () => {
+        if (await subtitleExists(roomId, trackIndex)) {
+          respond(ack, { ok: true, status: "ready", url: subtitleUrl(roomId, trackIndex) });
+          return;
+        }
+        const jobKey = `${roomId}:${trackIndex}`;
+        if (subtitleJobs.has(jobKey)) {
+          respond(ack, { ok: true, status: "preparing" });
+          return;
+        }
+        if (subtitleJobs.size >= MAX_SUBTITLE_JOBS) {
+          respond(ack, { ok: false, error: "The server is extracting other subtitles. Try again shortly." });
+          return;
+        }
+        const job = (async () => {
+          try {
+            await extractSubtitle(videoUrl, trackIndex, subtitleFile(roomId, trackIndex));
+            const current = rooms.get(roomId);
+            if (current?.videoUrl === videoUrl) {
+              io.to(roomId).emit("subtitle:ready", {
+                trackIndex,
+                url: subtitleUrl(roomId, trackIndex),
+              });
+            }
+          } catch {
+            io.to(roomId).emit("subtitle:ready", {
+              trackIndex,
+              error: "Could not extract that subtitle track.",
+            });
+          } finally {
+            subtitleJobs.delete(jobKey);
+          }
+        })();
+        subtitleJobs.set(jobKey, job);
+        respond(ack, { ok: true, status: "preparing" });
+        notice(roomId, `Extracting subtitles for ${member.name}… this can take a while`, "info");
+      })();
     });
 
     socket.on("signal", (payload) => {

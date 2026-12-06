@@ -11,6 +11,7 @@ export interface SubtitleController {
   enabled: boolean;
   error: string | null;
   loadFile: (file: File) => Promise<void>;
+  loadUrl: (name: string, url: string) => void;
   setEnabled: (value: boolean) => void;
   clear: () => void;
 }
@@ -46,6 +47,14 @@ export function useSubtitles(): SubtitleController {
     setError(null);
   }, []);
 
+  const loadUrl = useCallback((name: string, url: string): void => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    urlRef.current = null;
+    setTrack({ name, url });
+    setEnabled(true);
+    setError(null);
+  }, []);
+
   const clear = useCallback((): void => {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = null;
@@ -54,5 +63,5 @@ export function useSubtitles(): SubtitleController {
     setError(null);
   }, []);
 
-  return { track, enabled, error, loadFile, setEnabled, clear };
+  return { track, enabled, error, loadFile, loadUrl, setEnabled, clear };
 }

@@ -62,6 +62,8 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
     setMediaState,
     sendSignal,
     selectAudioLanguage,
+    requestSubtitle,
+    subtitleReady,
     onSignal,
     leave,
     dismissNotice,
@@ -392,6 +394,9 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
         onClose={() => setSettingsOpen(false)}
         media={media}
         subtitles={subtitles}
+        embeddedSubtitles={room.embeddedSubtitles}
+        subtitleReady={subtitleReady}
+        onRequestSubtitle={requestSubtitle}
         inviteLink={roomLink(roomId)}
         copied={copied}
         onCopyInvite={() => void copyInvite()}

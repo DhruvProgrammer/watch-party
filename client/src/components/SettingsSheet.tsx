@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { EmbeddedSubtitle } from "../../../shared/protocol.ts";
 import type { MediaController } from "../hooks/useMedia.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { Icon } from "./Icon.tsx";
@@ -8,6 +9,11 @@ interface SettingsSheetProps {
   onClose: () => void;
   media: MediaController;
   subtitles: SubtitleController;
+  embeddedSubtitles: EmbeddedSubtitle[];
+  subtitleReady: Record<number, { url?: string; error?: string }>;
+  onRequestSubtitle: (
+    trackIndex: number,
+  ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
   inviteLink: string;
   copied: boolean;
   onCopyInvite: () => void;
@@ -27,12 +33,32 @@ export function SettingsSheet({
   onClose,
   media,
   subtitles,
+  embeddedSubtitles,
+  subtitleReady,
+  onRequestSubtitle,
   inviteLink,
   copied,
   onCopyInvite,
   onLeave,
 }: SettingsSheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [pending, setPending] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    setPending((previous) => previous.filter((index) => !subtitleReady[index]));
+  }, [subtitleReady, open]);
+
+  const requestTrack = async (track: EmbeddedSubtitle): Promise<void> => {
+    setPending((previous) => [...previous, track.index]);
+    const result = await onRequestSubtitle(track.index);
+    if (result.url) {
+      subtitles.loadUrl(track.title || track.language || `Track ${track.index + 1}`, result.url);
+      setPending((previous) => previous.filter((index) => index !== track.index));
+    } else if (!result.ok) {
+      setPending((previous) => previous.filter((index) => index !== track.index));
+    }
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -133,6 +159,43 @@ export function SettingsSheet({
                 }}
               />
             </label>
+            {embeddedSubtitles.length > 0 ? (
+              <div className="subtitle-list">
+                <span className="field-label">Embedded tracks</span>
+                {embeddedSubtitles.map((track) => {
+                  const ready = subtitleReady[track.index];
+                  const isPending = pending.includes(track.index);
+                  const label = track.title || track.language || `Track ${track.index + 1}`;
+                  return (
+                    <div className="subtitle-row" key={track.index}>
+                      <span className="subtitle-name">{label}</span>
+                      {ready?.url ? (
+                        <button
+                          className="btn btn-secondary btn-small"
+                          type="button"
+                          onClick={() => subtitles.loadUrl(label, ready.url!)}
+                        >
+                          Show
+                        </button>
+                      ) : (
+                        <button
+                          className="btn btn-ghost btn-small"
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => void requestTrack(track)}
+                        >
+                          {isPending ? "Extracting…" : ready?.error ? "Retry" : "Extract"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                <p className="sheet-note">
+                  Extracted from the video on the server. Each person chooses their own; it is not
+                  synced.
+                </p>
+              </div>
+            ) : null}
             {subtitles.track ? (
               <>
                 <label className="switch-row">

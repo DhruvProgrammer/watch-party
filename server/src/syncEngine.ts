@@ -1,6 +1,7 @@
 import { SYNC } from "../../shared/constants.ts";
 import type {
   ChatMessage,
+  EmbeddedSubtitle,
   MemberInfo,
   PauseReason,
   RoomState,
@@ -45,6 +46,7 @@ export interface RoomCore {
   buffering: Record<string, number>;
   barrier: Barrier | null;
   audioLanguage: string | null;
+  embeddedSubtitles: EmbeddedSubtitle[];
   duration: number | null;
   members: Record<string, Member>;
   chat: ChatMessage[];
@@ -79,6 +81,7 @@ export function createRoom(roomId: string, epoch: string, now: number): RoomCore
     buffering: { ...EMPTY },
     barrier: null,
     audioLanguage: null,
+    embeddedSubtitles: [],
     duration: null,
     members: { ...EMPTY },
     chat: [],
@@ -244,6 +247,7 @@ export function setVideo(
         buffering: {},
         barrier: null,
         pendingResume: false,
+        embeddedSubtitles: [],
         duration: null,
         members,
       },
@@ -440,6 +444,17 @@ export function selectAudioLanguage(room: RoomCore, language: string, now: numbe
   return bump(room, { audioLanguage: language }, now);
 }
 
+/** Subtitle tracks found inside the current video by the server-side probe. */
+export function setEmbeddedSubtitles(
+  room: RoomCore,
+  tracks: EmbeddedSubtitle[],
+  now: number,
+): RoomCore {
+  const capped = tracks.slice(0, 8);
+  if (JSON.stringify(room.embeddedSubtitles) === JSON.stringify(capped)) return room;
+  return bump(room, { embeddedSubtitles: capped }, now);
+}
+
 export function addChat(room: RoomCore, message: ChatMessage, cap: number): RoomCore {
   const chat = [...room.chat, message];
   if (chat.length > cap) chat.splice(0, chat.length - cap);
@@ -486,6 +501,7 @@ export function publicState(room: RoomCore, now: number): RoomState {
         }
       : null,
     audioLanguage: room.audioLanguage,
+    embeddedSubtitles: room.embeddedSubtitles,
     pendingResume: room.pendingResume,
     updatedAt: room.updatedAt,
   };
