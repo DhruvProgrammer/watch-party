@@ -16,14 +16,11 @@ import type { RoomManager } from "./rooms.ts";
 import { isSignalKind, isValidSignalPayload } from "./signaling.ts";
 import {
   audioExists,
-  audioFile,
   audioUrl,
   clearRoomSubtitles,
-  extractAudio,
-  extractSubtitle,
+  extractMediaTracks,
   probeMediaTracks,
   subtitleExists,
-  subtitleFile,
   subtitleUrl,
 } from "./subtitles.ts";
 import {
@@ -119,9 +116,59 @@ export function registerSocketHandlers(
   const ipVideoLimiter = new KeyedRateLimiter(30, 5);
   const ipMiscLimiter = new KeyedRateLimiter(120, 60);
   const ipSignalLimiter = new KeyedRateLimiter(600, 300);
-  /** roomId:trackIndex -> running extraction. Capped so one room can't saturate the CPU. */
+  /** roomId -> running extraction. One pass serves every track in the room. */
   const extractionJobs = new Map<string, Promise<void>>();
   const MAX_EXTRACTION_JOBS = 2;
+
+  const prepareRoomTracks = (
+    room: RoomCore,
+    audioIndices: number[],
+    subtitleIndices: number[],
+  ): "started" | "running" | "busy" => {
+    const roomId = room.roomId;
+    const videoUrl = room.videoUrl;
+    if (!videoUrl) return "busy";
+    if (extractionJobs.has(roomId)) return "running";
+    if (extractionJobs.size >= MAX_EXTRACTION_JOBS) return "busy";
+    const job = (async () => {
+      try {
+        await extractMediaTracks(videoUrl, roomId, audioIndices, subtitleIndices);
+        const current = rooms.get(roomId);
+        if (current?.videoUrl !== videoUrl) return;
+        for (const index of audioIndices) {
+          if (await audioExists(roomId, index)) {
+            io.to(roomId).emit("audio:ready", { trackIndex: index, url: audioUrl(roomId, index) });
+          }
+        }
+        for (const index of subtitleIndices) {
+          if (await subtitleExists(roomId, index)) {
+            io.to(roomId).emit("subtitle:ready", {
+              trackIndex: index,
+              url: subtitleUrl(roomId, index),
+            });
+          }
+        }
+      } catch {
+        for (const index of audioIndices) {
+          io.to(roomId).emit("audio:ready", {
+            trackIndex: index,
+            error: "Could not extract that audio track.",
+          });
+        }
+        for (const index of subtitleIndices) {
+          io.to(roomId).emit("subtitle:ready", {
+            trackIndex: index,
+            error: "Could not extract that subtitle track.",
+          });
+        }
+      } finally {
+        extractionJobs.delete(roomId);
+        if (rooms.get(roomId)?.videoUrl !== videoUrl) await clearRoomSubtitles(roomId);
+      }
+    })();
+    extractionJobs.set(roomId, job);
+    return "started";
+  };
   const buckets = new WeakMap<
     WatchSocket,
     {
@@ -540,7 +587,13 @@ export function registerSocketHandlers(
       notice(next.roomId, `${member.name} switched the audio language`, "info");
     });
 
-    socket.on("subtitle:extract", (payload, ack) => {
+    const handleExtract = (
+      kind: "audio" | "subtitle",
+      payload: unknown,
+      ack:
+        | ((result: { ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }) => void)
+        | undefined,
+    ): void => {
       const room = roomOf(socket);
       const member = memberOf(socket);
       if (!room || !member || !room.videoUrl) {
@@ -556,108 +609,41 @@ export function registerSocketHandlers(
         return;
       }
       const trackIndex = Math.trunc(payload.trackIndex);
-      if (!room.embeddedSubtitles.some((track) => track.index === trackIndex)) {
-        respond(ack, { ok: false, error: "That subtitle track no longer exists." });
+      const tracks = kind === "audio" ? room.embeddedAudio : room.embeddedSubtitles;
+      if (!tracks.some((track) => track.index === trackIndex)) {
+        respond(ack, { ok: false, error: "That track no longer exists." });
         return;
       }
       const roomId = room.roomId;
-      const videoUrl = room.videoUrl;
       void (async () => {
-        if (await subtitleExists(roomId, trackIndex)) {
-          respond(ack, { ok: true, status: "ready", url: subtitleUrl(roomId, trackIndex) });
+        const exists = kind === "audio" ? audioExists : subtitleExists;
+        const urlFor = kind === "audio" ? audioUrl : subtitleUrl;
+        if (await exists(roomId, trackIndex)) {
+          respond(ack, { ok: true, status: "ready", url: urlFor(roomId, trackIndex) });
           return;
         }
-        const jobKey = `sub:${roomId}:${trackIndex}`;
-        if (extractionJobs.has(jobKey)) {
-          respond(ack, { ok: true, status: "preparing" });
-          return;
-        }
-        if (extractionJobs.size >= MAX_EXTRACTION_JOBS) {
-          respond(ack, { ok: false, error: "The server is extracting other subtitles. Try again shortly." });
-          return;
-        }
-        const job = (async () => {
-          try {
-            await extractSubtitle(videoUrl, trackIndex, subtitleFile(roomId, trackIndex));
-            const current = rooms.get(roomId);
-            if (current?.videoUrl === videoUrl) {
-              io.to(roomId).emit("subtitle:ready", {
-                trackIndex,
-                url: subtitleUrl(roomId, trackIndex),
-              });
-            }
-          } catch {
-            io.to(roomId).emit("subtitle:ready", {
-              trackIndex,
-              error: "Could not extract that subtitle track.",
-            });
-          } finally {
-            extractionJobs.delete(jobKey);
-          }
-        })();
-        extractionJobs.set(jobKey, job);
-        respond(ack, { ok: true, status: "preparing" });
-        notice(roomId, `Extracting subtitles for ${member.name}… this can take a while`, "info");
-      })();
-    });
-
-    socket.on("audio:extract", (payload, ack) => {
-      const room = roomOf(socket);
-      const member = memberOf(socket);
-      if (!room || !member || !room.videoUrl) {
-        respond(ack, { ok: false, error: "Join a room with a video first." });
-        return;
-      }
-      if (!buckets.get(socket)!.misc.tryRemove()) {
-        respond(ack, { ok: false, error: "Slow down a little." });
-        return;
-      }
-      if (!isPlainObject(payload) || !isFiniteNumber(payload.trackIndex)) {
-        respond(ack, { ok: false, error: "Bad request." });
-        return;
-      }
-      const trackIndex = Math.trunc(payload.trackIndex);
-      if (!room.embeddedAudio.some((track) => track.index === trackIndex)) {
-        respond(ack, { ok: false, error: "That audio track no longer exists." });
-        return;
-      }
-      const roomId = room.roomId;
-      const videoUrl = room.videoUrl;
-      void (async () => {
-        if (await audioExists(roomId, trackIndex)) {
-          respond(ack, { ok: true, status: "ready", url: audioUrl(roomId, trackIndex) });
-          return;
-        }
-        const jobKey = `audio:${roomId}:${trackIndex}`;
-        if (extractionJobs.has(jobKey)) {
-          respond(ack, { ok: true, status: "preparing" });
-          return;
-        }
-        if (extractionJobs.size >= MAX_EXTRACTION_JOBS) {
+        const outcome = prepareRoomTracks(
+          room,
+          room.embeddedAudio.map((track) => track.index),
+          room.embeddedSubtitles.map((track) => track.index),
+        );
+        if (outcome === "busy") {
           respond(ack, { ok: false, error: "The server is extracting other tracks. Try again shortly." });
           return;
         }
-        const job = (async () => {
-          try {
-            await extractAudio(videoUrl, trackIndex, audioFile(roomId, trackIndex));
-            const current = rooms.get(roomId);
-            if (current?.videoUrl === videoUrl) {
-              io.to(roomId).emit("audio:ready", { trackIndex, url: audioUrl(roomId, trackIndex) });
-            }
-          } catch {
-            io.to(roomId).emit("audio:ready", {
-              trackIndex,
-              error: "Could not extract that audio track.",
-            });
-          } finally {
-            extractionJobs.delete(jobKey);
-          }
-        })();
-        extractionJobs.set(jobKey, job);
         respond(ack, { ok: true, status: "preparing" });
-        notice(roomId, `Extracting audio for ${member.name}… this can take a while`, "info");
+        if (outcome === "started") {
+          notice(
+            roomId,
+            `Extracting audio and subtitles for ${member.name}… this can take a while`,
+            "info",
+          );
+        }
       })();
-    });
+    };
+
+    socket.on("subtitle:extract", (payload, ack) => handleExtract("subtitle", payload, ack));
+    socket.on("audio:extract", (payload, ack) => handleExtract("audio", payload, ack));
 
     socket.on("signal", (payload) => {
       const room = roomOf(socket);
