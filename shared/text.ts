@@ -29,6 +29,90 @@ export function parseRoomInput(raw: string): string | null {
   return /^[A-Za-z0-9_-]{8,32}$/.test(candidate) ? candidate : null;
 }
 
+/** Convert common ISO 639-2/639-1 codes to a readable language name. */
+const ISO3_TO_ISO1: Record<string, string> = {
+  hin: "hi",
+  eng: "en",
+  ger: "de",
+  deu: "de",
+  fre: "fr",
+  fra: "fr",
+  spa: "es",
+  por: "pt",
+  rus: "ru",
+  jpn: "ja",
+  kor: "ko",
+  chi: "zh",
+  zho: "zh",
+  ara: "ar",
+  tam: "ta",
+  tel: "te",
+  ben: "bn",
+  mar: "mr",
+  guj: "gu",
+  kan: "kn",
+  mal: "ml",
+  pan: "pa",
+  urd: "ur",
+  ita: "it",
+  dut: "nl",
+  nld: "nl",
+  pol: "pl",
+  tur: "tr",
+  vie: "vi",
+  tha: "th",
+  ind: "id",
+  may: "ms",
+  msa: "ms",
+  swe: "sv",
+  nor: "no",
+  dan: "da",
+  fin: "fi",
+  cze: "cs",
+  ces: "cs",
+  hun: "hu",
+  rum: "ro",
+  ron: "ro",
+  ukr: "uk",
+  heb: "he",
+  gre: "el",
+  ell: "el",
+  per: "fa",
+  fas: "fa",
+  nep: "ne",
+  sin: "si",
+  asm: "as",
+  ori: "or",
+};
+
+export function languageName(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const primary = code.toLowerCase().split(/[-_]/)[0]?.trim();
+  if (!primary || primary === "und" || primary === "unknown" || primary === "mul") return null;
+  const iso1 = ISO3_TO_ISO1[primary] ?? (/^[a-z]{2}$/.test(primary) ? primary : null);
+  if (!iso1) return null;
+  try {
+    const display = new Intl.DisplayNames(["en"], { type: "language" }).of(iso1);
+    return display && display.toLowerCase() !== iso1 ? display : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Human label for an embedded audio/subtitle track: language first, title as fallback. */
+export function mediaTrackLabel(
+  track: { index: number; language: string; title: string },
+  kind: "audio" | "subtitle",
+): string {
+  const language = languageName(track.language);
+  const title = track.title.trim();
+  const base = language ?? (title || `Track ${track.index + 1}`);
+  if (kind === "subtitle" && /forced/i.test(title) && !/forced/i.test(base)) {
+    return `${base} (forced)`;
+  }
+  return base;
+}
+
 /** Convert SubRip (.srt) to WebVTT so the browser can render it. */
 export function srtToVtt(input: string): string {
   const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
