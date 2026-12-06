@@ -40,6 +40,11 @@ interface PlayerProps {
   /** False while the socket is reconnecting or gone: pause instead of drifting alone. */
   active: boolean;
   subtitles: SubtitleController;
+  embeddedSubtitles: RoomState["embeddedSubtitles"];
+  subtitleReady: Record<number, { url?: string; error?: string }>;
+  onRequestSubtitle: (
+    trackIndex: number,
+  ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
   selectAudioLanguage: (language: string) => void;
   /** Extracted alternate audio track, played in lockstep with the muted video. */
   alternateAudio: { url: string; label: string } | null;
@@ -79,6 +84,9 @@ export function Player({
   onToggleCam,
   active,
   subtitles,
+  embeddedSubtitles,
+  subtitleReady,
+  onRequestSubtitle,
   selectAudioLanguage,
   alternateAudio,
 }: PlayerProps) {
@@ -104,6 +112,8 @@ export function Player({
   const [mediaReady, setMediaReady] = useState(false);
   const [audioTracks, setAudioTracks] = useState<AudioTrackLike[]>([]);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const [ccMenuOpen, setCcMenuOpen] = useState(false);
+  const [pendingSubtitles, setPendingSubtitles] = useState<number[]>([]);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const alternateAudioRef = useRef<HTMLAudioElement>(null);
   const alternateActiveRef = useRef(false);
@@ -496,6 +506,29 @@ export function Player({
   const seekValue = pendingSeek ?? currentTime;
   const maxDuration = duration || 0;
 
+  // Prefer the room's embedded audio list (works everywhere) over native tracks (Safari only).
+  const languageOptions =
+    room.embeddedAudio.length > 0
+      ? room.embeddedAudio.map((track) => ({
+          key: `embedded-${track.index}`,
+          label: track.title || track.language || `Track ${track.index + 1}`,
+          selected: Boolean(
+            track.language &&
+              room.audioLanguage &&
+              track.language.toLowerCase() === room.audioLanguage.toLowerCase(),
+          ),
+          onSelect: () => {
+            if (track.language) selectAudioLanguage(track.language);
+            setAudioMenuOpen(false);
+          },
+        }))
+      : audioTracks.map((track) => ({
+          key: track.id,
+          label: track.label || track.language || "Audio track",
+          selected: track.enabled,
+          onSelect: () => chooseLanguage(track),
+        }));
+
   return (
     <div
       ref={shellRef}
@@ -740,26 +773,79 @@ export function Player({
             event.target.value = "";
           }}
         />
-        <button
-          className={`icon-btn cc${subtitles.enabled ? " is-active" : ""}`}
-          type="button"
-          aria-pressed={subtitles.enabled}
-          aria-label={
-            subtitles.track
-              ? subtitles.enabled
-                ? "Turn subtitles off"
-                : "Turn subtitles on"
-              : "Load subtitles"
-          }
-          onClick={() => {
-            if (subtitles.track) subtitles.setEnabled(!subtitles.enabled);
-            else subtitleInputRef.current?.click();
-          }}
-        >
-          <span aria-hidden="true">CC</span>
-        </button>
+        <div className="player-menu">
+          <button
+            className={`icon-btn cc${subtitles.enabled ? " is-active" : ""}`}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={ccMenuOpen}
+            aria-pressed={subtitles.enabled}
+            aria-label="Subtitles"
+            onClick={() => setCcMenuOpen((value) => !value)}
+          >
+            <span aria-hidden="true">CC</span>
+          </button>
+          {ccMenuOpen ? (
+            <div className="track-menu" role="menu" aria-label="Subtitles">
+              {subtitles.track ? (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={!subtitles.enabled}
+                  className={!subtitles.enabled ? "is-active" : undefined}
+                  onClick={() => {
+                    subtitles.setEnabled(false);
+                    setCcMenuOpen(false);
+                  }}
+                >
+                  Off
+                </button>
+              ) : null}
+              {embeddedSubtitles.map((track) => {
+                const ready = subtitleReady[track.index];
+                const label = track.title || track.language || `Track ${track.index + 1}`;
+                const pending = pendingSubtitles.includes(track.index);
+                return (
+                  <button
+                    key={track.index}
+                    type="button"
+                    role="menuitem"
+                    disabled={pending}
+                    onClick={() => {
+                      if (ready?.url) {
+                        subtitles.loadUrl(label, ready.url);
+                        setCcMenuOpen(false);
+                        return;
+                      }
+                      setPendingSubtitles((previous) => [...previous, track.index]);
+                      void onRequestSubtitle(track.index).then((result) => {
+                        if (result.url) subtitles.loadUrl(label, result.url);
+                        setPendingSubtitles((previous) =>
+                          previous.filter((index) => index !== track.index),
+                        );
+                      });
+                    }}
+                  >
+                    {label}
+                    {pending ? " · extracting…" : ready?.url ? "" : " · extract"}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  subtitleInputRef.current?.click();
+                  setCcMenuOpen(false);
+                }}
+              >
+                Load subtitle file…
+              </button>
+            </div>
+          ) : null}
+        </div>
 
-        {audioTracks.length > 1 ? (
+        {languageOptions.length > 1 ? (
           <div className="player-menu">
             <button
               className="icon-btn"
@@ -773,16 +859,16 @@ export function Player({
             </button>
             {audioMenuOpen ? (
               <div className="track-menu" role="menu" aria-label="Audio language">
-                {audioTracks.map((track) => (
+                {languageOptions.map((option) => (
                   <button
-                    key={track.id}
+                    key={option.key}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={track.enabled}
-                    className={track.enabled ? "is-active" : undefined}
-                    onClick={() => chooseLanguage(track)}
+                    aria-checked={option.selected}
+                    className={option.selected ? "is-active" : undefined}
+                    onClick={option.onSelect}
                   >
-                    {track.label || track.language || "Audio track"}
+                    {option.label}
                   </button>
                 ))}
               </div>
