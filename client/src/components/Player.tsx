@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ControlAck, RoomState } from "../../../shared/protocol.ts";
 import { clampSeek, driftDecision, expectedPosition } from "../../../shared/syncMath.ts";
+import { mediaTrackLabel } from "../../../shared/text.ts";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { formatTime } from "../lib/format.ts";
@@ -152,6 +153,19 @@ export function Player({
       track.enabled = matches;
     }
   }, [room.audioLanguage, audioTracks]);
+
+  // Only one track menu at a time; click anywhere else to close.
+  useEffect(() => {
+    if (!ccMenuOpen && !audioMenuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".player-menu")) return;
+      setCcMenuOpen(false);
+      setAudioMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [ccMenuOpen, audioMenuOpen]);
 
   // Local subtitle rendering: never synced to the room.
   useEffect(() => {
@@ -511,7 +525,7 @@ export function Player({
     room.embeddedAudio.length > 0
       ? room.embeddedAudio.map((track) => ({
           key: `embedded-${track.index}`,
-          label: track.title || track.language || `Track ${track.index + 1}`,
+          label: mediaTrackLabel(track, "audio"),
           selected: Boolean(
             track.language &&
               room.audioLanguage &&
@@ -781,7 +795,10 @@ export function Player({
             aria-expanded={ccMenuOpen}
             aria-pressed={subtitles.enabled}
             aria-label="Subtitles"
-            onClick={() => setCcMenuOpen((value) => !value)}
+            onClick={() => {
+              setCcMenuOpen((value) => !value);
+              setAudioMenuOpen(false);
+            }}
           >
             <span aria-hidden="true">CC</span>
           </button>
@@ -803,7 +820,7 @@ export function Player({
               ) : null}
               {embeddedSubtitles.map((track) => {
                 const ready = subtitleReady[track.index];
-                const label = track.title || track.language || `Track ${track.index + 1}`;
+                const label = mediaTrackLabel(track, "subtitle");
                 const pending = pendingSubtitles.includes(track.index);
                 return (
                   <button
@@ -853,7 +870,10 @@ export function Player({
               aria-haspopup="menu"
               aria-expanded={audioMenuOpen}
               aria-label="Audio language"
-              onClick={() => setAudioMenuOpen((value) => !value)}
+              onClick={() => {
+                setAudioMenuOpen((value) => !value);
+                setCcMenuOpen(false);
+              }}
             >
               <Icon name="language" />
             </button>
