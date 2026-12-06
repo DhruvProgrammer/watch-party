@@ -27,6 +27,10 @@ export class RoomManager {
     return this.rooms.get(roomId);
   }
 
+  all(): RoomCore[] {
+    return [...this.rooms.values()];
+  }
+
   set(room: RoomCore): void {
     this.rooms.set(room.roomId, room);
   }
