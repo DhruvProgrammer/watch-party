@@ -1,0 +1,30 @@
+/** Pure formatting and parsing helpers shared by the client and the tests. */
+
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** Accept a bare room code or a full /r/<code> URL. */
+export function parseRoomInput(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  let candidate = value;
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      const parts = url.pathname.split("/").filter(Boolean);
+      candidate = parts[parts.length - 1] ?? "";
+    } catch {
+      return null;
+    }
+  }
+  candidate = candidate.replace(/\/+$/, "");
+  return /^[A-Za-z0-9_-]{8,32}$/.test(candidate) ? candidate : null;
+}
