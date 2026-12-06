@@ -110,7 +110,14 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
       return;
     }
     const iceServers: TurnCredentials["iceServers"] = [{ urls: config.stunUrls }];
-    if (config.turnSecret && config.turnUrls.length > 0) {
+    if (config.turnUrls.length > 0 && config.turnUsername && config.turnPassword) {
+      // Static credentials for any TURN provider (e.g. a managed service).
+      iceServers.push({
+        urls: config.turnUrls,
+        username: config.turnUsername,
+        credential: config.turnPassword,
+      });
+    } else if (config.turnSecret && config.turnUrls.length > 0) {
       // Distinct label per client address: better attribution and no shared credential.
       const label = createHash("sha256")
         .update(`${req.ip ?? "unknown"}:${config.turnSecret}`)

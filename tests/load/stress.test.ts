@@ -12,6 +12,8 @@ function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     allowedOrigins: [],
     turnUrls: [],
     turnSecret: null,
+    turnUsername: null,
+    turnPassword: null,
     turnTtlSeconds: 3600,
     stunUrls: [],
     maxRooms: 100,

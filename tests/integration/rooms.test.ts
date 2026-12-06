@@ -22,6 +22,8 @@ function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     allowedOrigins: [],
     turnUrls: [],
     turnSecret: null,
+    turnUsername: null,
+    turnPassword: null,
     turnTtlSeconds: 3600,
     stunUrls: ["stun:stun.example.com:3478"],
     maxRooms: 50,
@@ -457,6 +459,23 @@ describe("hardening", () => {
     const refused = await createRoom(third, "Three");
     expect(refused.ok).toBe(false);
     expect(refused.code).toBe("SERVER_FULL");
+  });
+
+  it("serves static TURN credentials when configured", async () => {
+    await boot({
+      turnUrls: ["turn:managed.example.com:3478"],
+      turnUsername: "managed-user",
+      turnPassword: "managed-pass",
+    });
+    const response = await fetch(`${baseUrl}/api/turn`);
+    const json = (await response.json()) as {
+      iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+    };
+    expect(json.iceServers[1]).toMatchObject({
+      urls: ["turn:managed.example.com:3478"],
+      username: "managed-user",
+      credential: "managed-pass",
+    });
   });
 
   it("answers clock pings with the server clock", async () => {

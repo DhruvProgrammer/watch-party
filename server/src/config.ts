@@ -6,6 +6,9 @@ export interface AppConfig {
   allowedOrigins: string[];
   turnUrls: string[];
   turnSecret: string | null;
+  /** Static TURN credentials (any provider); used when no shared secret is set. */
+  turnUsername: string | null;
+  turnPassword: string | null;
   turnTtlSeconds: number;
   stunUrls: string[];
   maxRooms: number;
@@ -39,6 +42,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowedOrigins: listFromEnv(env.ALLOWED_ORIGIN),
     turnUrls: listFromEnv(env.TURN_URLS),
     turnSecret: env.TURN_SECRET?.trim() || null,
+    turnUsername: env.TURN_USERNAME?.trim() || null,
+    turnPassword: env.TURN_PASSWORD?.trim() || null,
     turnTtlSeconds: intFromEnv(env.TURN_TTL_SECONDS, 3600, 60, 86_400),
     stunUrls: listFromEnv(env.STUN_URLS).length > 0 ? listFromEnv(env.STUN_URLS) : ["stun:stun.l.google.com:19302"],
     maxRooms: intFromEnv(env.MAX_ROOMS, 200, 1, 100_000),

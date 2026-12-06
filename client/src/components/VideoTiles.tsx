@@ -10,6 +10,7 @@ interface VideoTilesProps {
   localMicOn: boolean;
   localCamOn: boolean;
   bufferingIds: string[];
+  peerStates?: Record<string, RTCPeerConnectionState>;
 }
 
 function StreamVideo({
@@ -63,6 +64,7 @@ export function VideoTiles({
   localMicOn,
   localCamOn,
   bufferingIds,
+  peerStates = {},
 }: VideoTilesProps) {
   const ordered = [...members].sort((a, b) => (a.id === selfId ? -1 : b.id === selfId ? 1 : a.joinedAt - b.joinedAt));
   return (
@@ -73,11 +75,14 @@ export function VideoTiles({
         const micOn = isSelf ? localMicOn : member.micOn;
         const camOn = isSelf ? localCamOn : member.camOn;
         const buffering = bufferingIds.includes(member.id);
+        const peerState = isSelf ? undefined : peerStates[member.id];
         return (
           <div
             className={`tile${buffering ? " is-buffering" : ""}`}
             role="listitem"
             key={member.id}
+            data-member-id={member.id}
+            data-self={isSelf ? "true" : "false"}
             style={{ "--member-color": member.color } as React.CSSProperties}
           >
             {stream && camOn ? (
@@ -99,6 +104,12 @@ export function VideoTiles({
                 {member.isHost ? <span className="tile-host">host</span> : null}
               </span>
               <span className="tile-badges">
+                {peerState === "failed" || peerState === "disconnected" ? (
+                  <span className="badge badge-failed" title={`Media connection: ${peerState}`}>
+                    <Icon name="warning" size={14} />
+                    <span className="sr-only">Media connection {peerState}</span>
+                  </span>
+                ) : null}
                 {buffering ? (
                   <span className="badge badge-buffering" title="Buffering">
                     <span className="spinner spinner-small" aria-hidden="true" />

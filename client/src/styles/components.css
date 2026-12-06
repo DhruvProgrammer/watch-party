@@ -757,6 +757,10 @@ select.input {
   color: var(--warn);
 }
 
+.badge-failed {
+  color: var(--danger);
+}
+
 .tile.is-buffering {
   border-color: var(--warn);
 }

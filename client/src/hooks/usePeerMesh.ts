@@ -12,9 +12,13 @@ interface Options {
 }
 
 /** Owns one PeerMesh for the room and exposes received media streams by member id. */
-export function usePeerMesh(options: Options): Record<string, MediaStream> {
+export function usePeerMesh(options: Options): {
+  remoteStreams: Record<string, MediaStream>;
+  peerStates: Record<string, RTCPeerConnectionState>;
+} {
   const { selfId, memberIds, localStream, cameraEnabled, sendSignal, onSignal } = options;
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [peerStates, setPeerStates] = useState<Record<string, RTCPeerConnectionState>>({});
   const [mesh, setMesh] = useState<PeerMesh | null>(null);
   const sendSignalRef = useRef(sendSignal);
   sendSignalRef.current = sendSignal;
@@ -30,6 +34,9 @@ export function usePeerMesh(options: Options): Record<string, MediaStream> {
           else delete next[peerId];
           return next;
         });
+      },
+      onPeerState: (peerId, state) => {
+        setPeerStates((previous) => ({ ...previous, [peerId]: state }));
       },
     });
     setMesh(instance);
@@ -76,5 +83,5 @@ export function usePeerMesh(options: Options): Record<string, MediaStream> {
     return onSignal(handleSignal);
   }, [mesh, onSignal, handleSignal]);
 
-  return remoteStreams;
+  return { remoteStreams, peerStates };
 }

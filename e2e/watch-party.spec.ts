@@ -194,6 +194,39 @@ test("chat markup stays inert text", async ({ browser }) => {
   await second.close();
 });
 
+test("mic and camera media reach the other browser", async ({ browser }) => {
+  const first = await browser.newContext();
+  const second = await browser.newContext();
+  const alice = await first.newPage();
+  const bob = await second.newPage();
+  const roomId = await createRoom(alice, "Alice");
+  await enterRoom(bob, roomId, "Bob");
+
+  for (const page of [alice, bob]) {
+    await page.getByRole("button", { name: "Mic off" }).click();
+    await page.getByRole("button", { name: "Camera off" }).click();
+  }
+
+  const remoteVideo = bob.locator('.tile[data-self="false"] video');
+  await expect(remoteVideo).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => remoteVideo.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+
+  const remoteAudio = bob.locator("audio.remote-audio");
+  await expect(remoteAudio).toHaveCount(1, { timeout: 15_000 });
+  await expect
+    .poll(() =>
+      remoteAudio.evaluate(
+        (element: HTMLAudioElement) => (element.srcObject as MediaStream | null)?.getAudioTracks().length ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
+
+  await first.close();
+  await second.close();
+});
+
 test("rejects a javascript: link and keeps the room usable", async ({ page }) => {
   await createRoom(page, "Sec");
   await page.getByLabel("Direct video link").fill("javascript:alert(1)");

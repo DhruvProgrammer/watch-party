@@ -66,7 +66,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
   } = useRoom(roomId, name, Boolean(name));
 
   const media = useMedia();
-  const remoteStreams = usePeerMesh({
+  const { remoteStreams, peerStates } = usePeerMesh({
     selfId,
     memberIds: members.map((member) => member.id),
     localStream: media.stream,
@@ -188,6 +188,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
   }
 
   const hasVideo = Boolean(room.videoUrl);
+  const failedPeers = members.filter((member) => peerStates[member.id] === "failed");
 
   return (
     <div className="room">
@@ -250,6 +251,16 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               <button className="btn btn-small btn-secondary" type="button" onClick={() => window.location.reload()}>
                 Rejoin
               </button>
+            </div>
+          ) : null}
+
+          {failedPeers.length > 0 ? (
+            <div className="banner banner-error" role="alert">
+              <Icon name="warning" size={16} />
+              <span>
+                Couldn't connect mic/camera to {failedPeers.map((member) => member.name).join(", ")}.
+                This network needs a TURN relay.
+              </span>
             </div>
           ) : null}
 
@@ -354,6 +365,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               localMicOn={media.micOn}
               localCamOn={media.camOn}
               bufferingIds={room.buffering.map((member) => member.id)}
+              peerStates={peerStates}
             />
           </section>
 

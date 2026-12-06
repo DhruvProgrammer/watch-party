@@ -59,6 +59,7 @@ Copy `.env.example` to `.env` and adjust:
 | `STUN_URLS` | `stun:stun.l.google.com:19302` | Comma-separated STUN URLs |
 | `TURN_URLS` | _empty_ | Comma-separated TURN URLs, e.g. `turn:turn.example.com:3478` |
 | `TURN_SECRET` | _empty_ | Shared secret for ephemeral TURN credentials (coturn REST auth) |
+| `TURN_USERNAME` / `TURN_PASSWORD` | _empty_ | Static TURN credentials instead of a shared secret |
 | `TURN_TTL_SECONDS` | `3600` | Lifetime of issued TURN credentials |
 | `MAX_ROOMS` | `200` | Room cap for the process |
 | `MAX_MEMBERS_PER_ROOM` | `12` | Members per room |

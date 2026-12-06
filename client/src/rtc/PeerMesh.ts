@@ -4,6 +4,7 @@ interface PeerMeshOptions {
   selfId: string;
   sendSignal: (to: string, kind: SignalKind, payload: unknown) => void;
   onRemoteStream: (peerId: string, stream: MediaStream | null) => void;
+  onPeerState?: (peerId: string, state: RTCPeerConnectionState) => void;
 }
 
 interface PeerEntry {
@@ -36,6 +37,14 @@ export class PeerMesh {
 
   setIceServers(servers: RTCIceServer[]): void {
     this.iceServers = servers;
+    // Peers created before /api/turn resolved must still get STUN/TURN.
+    for (const entry of this.peers.values()) {
+      try {
+        entry.pc.setConfiguration({ iceServers: servers });
+      } catch {
+        // older browsers: the next peer will use the new config
+      }
+    }
   }
 
   setPeers(ids: readonly string[]): void {
@@ -110,6 +119,10 @@ export class PeerMesh {
 
     pc.oniceconnectionstatechange = () => {
       if (pc.iceConnectionState === "failed") pc.restartIce();
+    };
+
+    pc.onconnectionstatechange = () => {
+      this.options.onPeerState?.(peerId, pc.connectionState);
     };
 
     this.peers.set(peerId, entry);
@@ -190,7 +203,9 @@ export class PeerMesh {
     entry.pc.onicecandidate = null;
     entry.pc.onnegotiationneeded = null;
     entry.pc.ontrack = null;
+    entry.pc.onconnectionstatechange = null;
     entry.pc.close();
+    this.options.onPeerState?.(peerId, "closed");
     this.options.onRemoteStream(peerId, null);
   }
 
