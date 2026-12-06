@@ -10,7 +10,7 @@ import { loadConfig, type AppConfig } from "./config.ts";
 import { RoomManager } from "./rooms.ts";
 import { KeyedRateLimiter } from "./rateLimit.ts";
 import { registerSocketHandlers, type WatchServer } from "./socketHandlers.ts";
-import { clearRoomSubtitles, subtitleFile, audioFile } from "./subtitles.ts";
+import { subtitleFile, audioFile, sweepTrackCache } from "./subtitles.ts";
 import { createTurnCredentials } from "./turnCredentials.ts";
 import { publicMembers, publicState } from "./syncEngine.ts";
 import { validateRoomId } from "./validate.ts";
@@ -147,11 +147,12 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
     }
     const trackIndex = Number(match[1]);
     const room = rooms.get(roomId);
-    if (!room || !room.embeddedSubtitles.some((track) => track.index === trackIndex)) {
+    const videoUrl = room?.videoUrl;
+    if (!room || !videoUrl || !room.embeddedSubtitles.some((track) => track.index === trackIndex)) {
       res.status(404).end();
       return;
     }
-    const file = subtitleFile(roomId, trackIndex);
+    const file = subtitleFile(videoUrl, trackIndex);
     if (!existsSync(file)) {
       res.status(404).end();
       return;
@@ -170,11 +171,12 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
     }
     const trackIndex = Number(match[1]);
     const room = rooms.get(roomId);
-    if (!room || !room.embeddedAudio.some((track) => track.index === trackIndex)) {
+    const videoUrl = room?.videoUrl;
+    if (!room || !videoUrl || !room.embeddedAudio.some((track) => track.index === trackIndex)) {
       res.status(404).end();
       return;
     }
-    const file = audioFile(roomId, trackIndex);
+    const file = audioFile(videoUrl, trackIndex);
     if (!existsSync(file)) {
       res.status(404).end();
       return;
@@ -193,9 +195,13 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
     });
   }
 
+  let lastTrackSweep = 0;
   const sweeper = setInterval(() => {
-    const { changed, deleted } = rooms.sweep();
-    for (const roomId of deleted) void clearRoomSubtitles(roomId);
+    const { changed } = rooms.sweep();
+    if (nowMs() - lastTrackSweep > 600_000) {
+      lastTrackSweep = nowMs();
+      void sweepTrackCache(6 * 3_600_000);
+    }
     for (const room of changed) {
       io.to(room.roomId).emit("room:state", publicState(room, nowMs()), nowMs());
       io.to(room.roomId).emit("room:members", publicMembers(room));
