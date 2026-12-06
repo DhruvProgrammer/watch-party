@@ -29,8 +29,22 @@ function StreamVideo({
     const video = ref.current;
     if (!video) return;
     video.srcObject = stream;
-    void video.play().catch(() => undefined);
+    const play = (): void => {
+      void video.play().catch(() => undefined);
+    };
+    // Tracks can be added after the element mounts (camera flag arrives before
+    // the WebRTC track). Re-attaching the stream makes the element pick them up.
+    const onTrackChange = (): void => {
+      video.srcObject = null;
+      video.srcObject = stream;
+      play();
+    };
+    play();
+    stream.addEventListener("addtrack", onTrackChange);
+    stream.addEventListener("removetrack", onTrackChange);
     return () => {
+      stream.removeEventListener("addtrack", onTrackChange);
+      stream.removeEventListener("removetrack", onTrackChange);
       video.srcObject = null;
     };
   }, [stream]);
