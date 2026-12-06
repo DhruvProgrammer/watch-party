@@ -29,7 +29,7 @@ function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Override locally for a longer soak: STRESS_SECONDS=120 npm test */
-const STRESS_SECONDS = Number(process.env.STRESS_SECONDS ?? 2);
+const STRESS_SECONDS = Number(process.env.STRESS_SECONDS ?? 3);
 
 describe("stress", () => {
   it("keeps 24 clients across 4 rooms responsive under sustained events", async () => {
