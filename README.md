@@ -67,7 +67,7 @@ Copy `.env.example` to `.env` and adjust:
 | `ALLOW_PRIVATE_MEDIA` | `0` | Allow LAN/loopback video hosts (self-hosted media servers, local tests) |
 | `CLIENT_DIST` | `dist/client` | Built client directory |
 
-The server never fetches video URLs, so they are not an SSRF surface. They are validated as `http(s)` and kept in memory only.
+The server does read video URLs with ffprobe/ffmpeg for track metadata and extraction. Links are validated as `http(s)`, private/LAN hosts are rejected by default (`ALLOW_PRIVATE_MEDIA` opts in), and ffmpeg runs with a protocol whitelist. Video URLs are kept in memory and never logged.
 
 ## Architecture
 
