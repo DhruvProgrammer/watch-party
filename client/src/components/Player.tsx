@@ -248,13 +248,15 @@ export function Player({
     };
   }, [alternateAudio]);
 
-  // Auto-show a subtitle as soon as its extraction finishes.
+  // Auto-show a subtitle as soon as its extraction finishes, and clear failures.
   useEffect(() => {
     for (const index of pendingSubtitles) {
       const ready = subtitleReady[index];
-      if (!ready?.url) continue;
-      const track = embeddedSubtitles.find((entry) => entry.index === index);
-      subtitles.loadUrl(track ? mediaTrackLabel(track, "subtitle") : `Track ${index + 1}`, ready.url);
+      if (!ready) continue;
+      if (ready.url) {
+        const track = embeddedSubtitles.find((entry) => entry.index === index);
+        subtitles.loadUrl(track ? mediaTrackLabel(track, "subtitle") : `Track ${index + 1}`, ready.url);
+      }
       setPendingSubtitles((previous) => previous.filter((entry) => entry !== index));
       break;
     }
@@ -696,6 +698,13 @@ export function Player({
           </div>
         ) : null}
 
+        {pendingSubtitles.length > 0 ? (
+          <div className="player-status" role="status">
+            <span className="spinner" aria-hidden="true" />
+            Preparing subtitles… this reads the video once and can take a few minutes.
+          </div>
+        ) : null}
+
         {mixedContent ? (
           <div className="player-alert" role="alert">
             This link uses http:// on an https page, so the browser will block it. Use an https link.
@@ -859,14 +868,16 @@ export function Player({
                       setPendingSubtitles((previous) => [...previous, track.index]);
                       void onRequestSubtitle(track.index).then((result) => {
                         if (result.url) subtitles.loadUrl(label, result.url);
-                        setPendingSubtitles((previous) =>
-                          previous.filter((index) => index !== track.index),
-                        );
+                        if (result.url || !result.ok) {
+                          setPendingSubtitles((previous) =>
+                            previous.filter((index) => index !== track.index),
+                          );
+                        }
                       });
                     }}
                   >
                     {label}
-                    {pending ? " · extracting…" : ready?.url ? "" : " · extract"}
+                    {pending ? " · extracting…" : ready?.url ? "" : ready?.error ? " · failed" : " · extract"}
                   </button>
                 );
               })}
