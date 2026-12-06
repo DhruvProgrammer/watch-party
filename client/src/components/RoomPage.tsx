@@ -5,7 +5,7 @@ import { useRoom, type ConnectionStatus } from "../hooks/useRoom.ts";
 import { useSubtitles } from "../hooks/useSubtitles.ts";
 import { useWakeLock } from "../hooks/useWakeLock.ts";
 import { roomLink } from "../lib/format.ts";
-import { getName, setName as persistName } from "../lib/storage.ts";
+import { getName, getAudioDelay, setAudioDelay, setName as persistName } from "../lib/storage.ts";
 import { Banners } from "./Banners.tsx";
 import { ChatPanel } from "./ChatPanel.tsx";
 import { Icon } from "./Icon.tsx";
@@ -41,6 +41,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
   const [mobileTab, setMobileTab] = useState<"chat" | "people">("chat");
   const [copied, setCopied] = useState(false);
   const [echoHint, setEchoHint] = useState(true);
+  const [audioDelay, setAudioDelayState] = useState(() => getAudioDelay());
 
   const {
     room,
@@ -114,10 +115,17 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
       ? {
           url: alternateReady.url,
           label: audioTracks.find((track) => track.index === alternateIndex)?.title ?? "Alternate audio",
+          startOffset: audioTracks.find((track) => track.index === alternateIndex)?.startOffset ?? 0,
         }
       : null;
   const preparingAudio =
     alternateIndex !== null && !alternateReady?.url && !alternateReady?.error;
+
+  const changeAudioDelay = (value: number): void => {
+    const clamped = Math.max(-5, Math.min(5, Math.round(value * 10) / 10));
+    setAudioDelayState(clamped);
+    setAudioDelay(clamped);
+  };
 
   const copyInvite = async (): Promise<void> => {
     try {
@@ -276,6 +284,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               selectAudioLanguage={selectAudioLanguage}
               preparingAudio={preparingAudio}
               alternateAudio={alternateAudio}
+              audioDelay={audioDelay}
             />
           ) : (
             <div className="stage-empty">
@@ -456,6 +465,8 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
         audioReady={audioReady}
         audioLanguage={room.audioLanguage}
         onSelectAudio={selectAudioLanguage}
+        audioDelay={audioDelay}
+        onAudioDelayChange={changeAudioDelay}
         inviteLink={roomLink(roomId)}
         copied={copied}
         onCopyInvite={() => void copyInvite()}
