@@ -52,3 +52,22 @@ export function setName(name: string): void {
     // private mode: keep the name in memory only
   }
 }
+
+const AUDIO_DELAY_KEY = "wp:audioDelay";
+
+export function getAudioDelay(): number {
+  try {
+    const value = Number(localStorage.getItem(AUDIO_DELAY_KEY));
+    return Number.isFinite(value) ? Math.max(-5, Math.min(5, value)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setAudioDelay(value: number): void {
+  try {
+    localStorage.setItem(AUDIO_DELAY_KEY, String(value));
+  } catch {
+    // private mode: the delay still applies for this session
+  }
+}
