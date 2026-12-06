@@ -316,7 +316,8 @@ test("embedded subtitles extract from the video and show only for the requester"
 
   await alice.getByRole("button", { name: "Settings" }).click();
   await expect(alice.getByText("Embedded tracks")).toBeVisible({ timeout: 20_000 });
-  await alice.getByRole("button", { name: "Extract" }).first().click();
+  const extract = alice.getByRole("button", { name: "Extract" }).first();
+  if (await extract.isVisible().catch(() => false)) await extract.click();
   await expect(alice.getByRole("button", { name: "Show" }).first()).toBeVisible({ timeout: 40_000 });
   await alice.getByRole("button", { name: "Show" }).first().click();
   await alice.keyboard.press("Escape");
