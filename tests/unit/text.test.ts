@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTime, parseRoomInput, srtToVtt } from "../../shared/text.ts";
+import { formatTime, languageName, mediaTrackLabel, parseRoomInput, srtToVtt } from "../../shared/text.ts";
 
 describe("formatTime", () => {
   it("formats short and long media", () => {
@@ -11,6 +11,37 @@ describe("formatTime", () => {
   it("clamps junk input", () => {
     expect(formatTime(-5)).toBe("0:00");
     expect(formatTime(Number.NaN)).toBe("0:00");
+  });
+});
+
+describe("languageName", () => {
+  it("maps ISO codes to readable names", () => {
+    expect(languageName("hin")).toBe("Hindi");
+    expect(languageName("eng")).toBe("English");
+    expect(languageName("ger")).toBe("German");
+    expect(languageName("de")).toBe("German");
+  });
+
+  it("returns null for unknown or untagged languages", () => {
+    expect(languageName("")).toBeNull();
+    expect(languageName("und")).toBeNull();
+    expect(languageName("zzz")).toBeNull();
+    expect(languageName(null)).toBeNull();
+  });
+});
+
+describe("mediaTrackLabel", () => {
+  it("prefers the language name over a noisy title", () => {
+    expect(mediaTrackLabel({ index: 0, language: "hin", title: "HDHub4u.Ag" }, "audio")).toBe("Hindi");
+    expect(mediaTrackLabel({ index: 1, language: "eng", title: "HDHub4u.Ag" }, "subtitle")).toBe("English");
+  });
+
+  it("marks forced subtitles and falls back to the title", () => {
+    expect(mediaTrackLabel({ index: 0, language: "eng", title: "[Forced]" }, "subtitle")).toBe(
+      "English (forced)",
+    );
+    expect(mediaTrackLabel({ index: 2, language: "", title: "Commentary" }, "audio")).toBe("Commentary");
+    expect(mediaTrackLabel({ index: 3, language: "", title: "" }, "audio")).toBe("Track 4");
   });
 });
 
