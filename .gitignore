@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+*.tsbuildinfo
+
+# caches
+.vite/
+.cache/
+coverage/
+.vitest/
+playwright-report/
+test-results/
+
+# local env and secrets
+.env
+.env.local
+.env.*.local
+deploy/coturn.secret
+
+# logs and OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
