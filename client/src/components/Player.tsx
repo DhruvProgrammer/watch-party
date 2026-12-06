@@ -50,7 +50,9 @@ interface PlayerProps {
   /** An alternate audio track is being extracted for the selected language. */
   preparingAudio: boolean;
   /** Extracted alternate audio track, played in lockstep with the muted video. */
-  alternateAudio: { url: string; label: string } | null;
+  alternateAudio: { url: string; label: string; startOffset: number } | null;
+  /** Per-user audio delay in seconds, applied on top of the track offset. */
+  audioDelay: number;
 }
 
 function isIOS(): boolean {
@@ -93,6 +95,7 @@ export function Player({
   selectAudioLanguage,
   preparingAudio,
   alternateAudio,
+  audioDelay,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -123,6 +126,8 @@ export function Player({
   const alternateActiveRef = useRef(false);
   alternateActiveRef.current = Boolean(alternateAudio);
   const audioPrefsRef = useRef({ volume: 1, muted: false });
+  const audioDelayRef = useRef(audioDelay);
+  audioDelayRef.current = audioDelay;
 
   const reportedBufferRef = useRef(false);
   const lastBarrierRef = useRef<number | null>(null);
@@ -221,10 +226,17 @@ export function Player({
 
     const sync = (): void => {
       if (!audio.getAttribute("src")) return;
-      if (Math.abs(audio.currentTime - video.currentTime) > 0.35) {
-        audio.currentTime = video.currentTime;
+      const target = video.currentTime - alternateAudio.startOffset - audioDelayRef.current;
+      const diff = target - audio.currentTime;
+      if (Math.abs(diff) > 0.5) {
+        audio.currentTime = target;
+        audio.playbackRate = video.playbackRate;
+      } else if (Math.abs(diff) > 0.1) {
+        // Nudge instead of jump: a hard seek every time is audible.
+        audio.playbackRate = video.playbackRate + (diff > 0 ? 0.03 : -0.03);
+      } else {
+        audio.playbackRate = video.playbackRate;
       }
-      audio.playbackRate = video.playbackRate;
       if (video.paused && !audio.paused) audio.pause();
       else if (!video.paused && audio.paused) void audio.play().catch(() => undefined);
     };
@@ -589,6 +601,11 @@ export function Player({
             setDuration(Number.isFinite(video.duration) ? video.duration : 0);
             setMediaReady(true);
             reportVideoLoaded(Number.isFinite(video.duration) ? video.duration : null);
+            if (video.videoWidth === 0 && video.videoHeight === 0) {
+              setMediaError(
+                "This device can't decode the video track (probably HEVC or 10-bit H.264). Audio may still play. Try an H.264 MP4.",
+              );
+            }
             const list = audioTrackList(video);
             if (list) {
               const tracks: AudioTrackLike[] = [];
