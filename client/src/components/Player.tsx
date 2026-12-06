@@ -47,6 +47,8 @@ interface PlayerProps {
     trackIndex: number,
   ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
   selectAudioLanguage: (language: string) => void;
+  /** An alternate audio track is being extracted for the selected language. */
+  preparingAudio: boolean;
   /** Extracted alternate audio track, played in lockstep with the muted video. */
   alternateAudio: { url: string; label: string } | null;
 }
@@ -89,6 +91,7 @@ export function Player({
   subtitleReady,
   onRequestSubtitle,
   selectAudioLanguage,
+  preparingAudio,
   alternateAudio,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -244,6 +247,18 @@ export function Player({
       video.muted = audioPrefsRef.current.muted;
     };
   }, [alternateAudio]);
+
+  // Auto-show a subtitle as soon as its extraction finishes.
+  useEffect(() => {
+    for (const index of pendingSubtitles) {
+      const ready = subtitleReady[index];
+      if (!ready?.url) continue;
+      const track = embeddedSubtitles.find((entry) => entry.index === index);
+      subtitles.loadUrl(track ? mediaTrackLabel(track, "subtitle") : `Track ${index + 1}`, ready.url);
+      setPendingSubtitles((previous) => previous.filter((entry) => entry !== index));
+      break;
+    }
+  }, [subtitleReady, pendingSubtitles, embeddedSubtitles, subtitles.loadUrl]);
 
   const chooseLanguage = (track: AudioTrackLike): void => {
     const language = track.language || track.label;
@@ -525,7 +540,14 @@ export function Player({
     room.embeddedAudio.length > 0
       ? room.embeddedAudio.map((track) => ({
           key: `embedded-${track.index}`,
-          label: mediaTrackLabel(track, "audio"),
+          label: `${mediaTrackLabel(track, "audio")}${
+            preparingAudio &&
+            track.language &&
+            room.audioLanguage &&
+            track.language.toLowerCase() === room.audioLanguage.toLowerCase()
+              ? " · extracting…"
+              : ""
+          }`,
           selected: Boolean(
             track.language &&
               room.audioLanguage &&
