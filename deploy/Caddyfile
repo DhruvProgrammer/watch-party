@@ -1,0 +1,13 @@
+# Web app. TURN is not HTTP, so it is not proxied here: see deploy/coturn.conf.
+# This file is for Caddy running on the host. Docker Compose uses Caddyfile.compose.
+watch.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}
+
+# Optional: a TLS TURN endpoint on a second IP/hostname.
+# Caddy cannot proxy TURN; coturn must own the port. This block is only
+# useful if you terminate TLS for coturn with a TCP stream and a second IP.
+# turn.example.com {
+# 	reverse_proxy 127.0.0.1:5349
+# }
