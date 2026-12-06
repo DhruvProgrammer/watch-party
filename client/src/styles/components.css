@@ -1144,6 +1144,19 @@ select.input {
   font-size: var(--fs-sm);
 }
 
+.delay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.delay-value {
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 767px) {
   .sheet-dialog[open] {
     align-items: flex-end;
