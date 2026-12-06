@@ -41,8 +41,28 @@ export function parseSubtitleTracks(payload: unknown): EmbeddedSubtitle[] {
 }
 
 /** Parse ffprobe JSON into the audio tracks a user could pick. */
-export function parseAudioTracks(payload: unknown): EmbeddedAudio[] {
-  return parseTracks(payload, "audio");
+export function parseAudioTracks(payload: unknown, videoStart = 0): EmbeddedAudio[] {
+  return parseTracks<EmbeddedAudio & { startTime?: number }>(payload, "audio").map(
+    ({ startTime = 0, ...track }) => ({ ...track, startOffset: round(startTime - videoStart) }),
+  );
+}
+
+function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function firstVideoStart(payload: unknown): number {
+  if (!payload || typeof payload !== "object") return 0;
+  const streams = (payload as { streams?: unknown }).streams;
+  if (!Array.isArray(streams)) return 0;
+  for (const stream of streams) {
+    if (!stream || typeof stream !== "object") continue;
+    const entry = stream as { codec_type?: unknown; start_time?: unknown };
+    if (entry.codec_type !== "video") continue;
+    const start = Number(entry.start_time);
+    return Number.isFinite(start) ? start : 0;
+  }
+  return 0;
 }
 
 function parseTracks<T extends { index: number; language: string; title: string }>(
@@ -74,7 +94,13 @@ function parseTracks<T extends { index: number; language: string; title: string 
     }
     const language = typeof entry.tags?.language === "string" ? entry.tags.language.slice(0, 12) : "";
     const title = typeof entry.tags?.title === "string" ? entry.tags.title.slice(0, 80) : "";
-    tracks.push({ index: ordinal, language, title } as T);
+    const startTime = Number((entry as { start_time?: unknown }).start_time);
+    tracks.push({
+      index: ordinal,
+      language,
+      title,
+      ...(kind === "audio" ? { startTime: Number.isFinite(startTime) ? startTime : 0 } : {}),
+    } as T);
     if (tracks.length >= 8) break;
   }
   return tracks;
@@ -121,7 +147,7 @@ export async function probeMediaTracks(
       "-v",
       "error",
       "-show_entries",
-      "stream=codec_type,codec_name:stream_tags=language,title",
+      "stream=codec_type,codec_name,start_time:stream_tags=language,title",
       "-of",
       "json",
       url,
@@ -129,7 +155,10 @@ export async function probeMediaTracks(
     timeoutMs,
   );
   const parsed: unknown = JSON.parse(output);
-  return { audio: parseAudioTracks(parsed), subtitles: parseSubtitleTracks(parsed) };
+  return {
+    audio: parseAudioTracks(parsed, firstVideoStart(parsed)),
+    subtitles: parseSubtitleTracks(parsed),
+  };
 }
 
 export async function subtitleExists(videoUrl: string, trackIndex: number): Promise<boolean> {
@@ -193,6 +222,8 @@ export async function extractMediaTracks(
       "2",
       "-b:a",
       "160k",
+      "-af",
+      "aresample=async=1:first_pts=0",
       "-f",
       "mp4",
       "-movflags",
