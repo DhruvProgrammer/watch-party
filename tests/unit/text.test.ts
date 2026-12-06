@@ -22,6 +22,26 @@ describe("languageName", () => {
     expect(languageName("de")).toBe("German");
   });
 
+  it("covers the Indian OTT languages", () => {
+    expect(languageName("tam")).toBe("Tamil");
+    expect(languageName("tel")).toBe("Telugu");
+    expect(languageName("mal")).toBe("Malayalam");
+    expect(languageName("kan")).toBe("Kannada");
+    expect(languageName("ben")).toBe("Bengali");
+    expect(languageName("mar")).toBe("Marathi");
+    expect(languageName("guj")).toBe("Gujarati");
+    expect(languageName("pan")).toBe("Punjabi");
+  });
+
+  it("preserves BCP 47 region and script variants", () => {
+    expect(languageName("en-IN")).toContain("English");
+    expect(languageName("en-US")).toContain("English");
+    expect(languageName("es-419")).toContain("Spanish");
+    expect(languageName("zh-Hant")).toContain("Chinese");
+    expect(languageName("pt-BR")).toContain("Portuguese");
+    expect(languageName("hi-IN")).toContain("Hindi");
+  });
+
   it("returns null for unknown or untagged languages", () => {
     expect(languageName("")).toBeNull();
     expect(languageName("und")).toBeNull();
