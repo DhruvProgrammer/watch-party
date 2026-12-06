@@ -232,12 +232,18 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
       const socket = socketRef.current;
       const current = roomRef.current;
       if (!socket?.connected || !current) return { ok: false, error: "Not connected." };
-      return new Promise<ControlAck>((resolve) => {
-        socket.emit("control", { action, position, version: current.version }, (ack: ControlAck) => {
-          if (!ack.ok && ack.state) applyState(ack.state, true);
-          resolve(ack);
+      const emit = (version: number): Promise<ControlAck> =>
+        new Promise<ControlAck>((resolve) => {
+          socket.emit("control", { action, position, version }, resolve);
         });
-      });
+      const first = await emit(current.version);
+      // A concurrent change can make our version stale; retry once with the
+      // authoritative version instead of silently dropping the click.
+      if (!first.ok && first.code === "STALE_VERSION" && first.state) {
+        applyState(first.state, true);
+        return emit(first.state.version);
+      }
+      return first;
     },
     [applyState],
   );
