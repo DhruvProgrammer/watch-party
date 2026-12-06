@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatTime, languageName, mediaTrackLabel, parseRoomInput, srtToVtt } from "../../shared/text.ts";
+import {
+  decodeSubtitleBytes,
+  formatTime,
+  languageName,
+  mediaTrackLabel,
+  parseOffsetInput,
+  parseRoomInput,
+  repairMojibake,
+  shiftVtt,
+  srtToVtt,
+} from "../../shared/text.ts";
 
 describe("formatTime", () => {
   it("formats short and long media", () => {
@@ -100,5 +110,52 @@ describe("srtToVtt", () => {
   it("passes through an existing WebVTT file", () => {
     const input = "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n";
     expect(srtToVtt(input)).toBe(input);
+  });
+
+  it("strips ASS override tags", () => {
+    const vtt = srtToVtt("1\n00:00:01,000 --> 00:00:02,000\n{\\an8}Top line {\\i1}italic{\\i0}\n");
+    expect(vtt).toContain("Top line italic");
+    expect(vtt).not.toContain("{\\an8}");
+  });
+});
+
+describe("subtitle decoding", () => {
+  it("decodes UTF-8, UTF-16LE with a BOM, and Windows-1252", () => {
+    expect(decodeSubtitleBytes(new TextEncoder().encode("héllo ♪"))).toBe("héllo ♪");
+    const utf16 = new Uint8Array([0xff, 0xfe, ...new Uint8Array(Buffer.from("héllo", "utf16le"))]);
+    expect(decodeSubtitleBytes(utf16)).toBe("héllo");
+    // 0xE9 alone is invalid UTF-8, so the Windows-1252 fallback handles it.
+    expect(decodeSubtitleBytes(new Uint8Array([0x63, 0x61, 0x66, 0xe9]))).toBe("café");
+  });
+
+  it("repairs UTF-8 text misread as Windows-1252", () => {
+    expect(repairMojibake("donâ€™t")).toBe("don’t");
+    expect(repairMojibake("â™ª")).toBe("♪");
+    expect(repairMojibake("plain text")).toBe("plain text");
+  });
+});
+
+describe("subtitle timing", () => {
+  it("shifts cue timestamps without touching the text", () => {
+    const vtt = "WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nHi\n";
+    expect(shiftVtt(vtt, 2.5)).toContain("00:00:12.500 --> 00:00:14.500");
+    expect(shiftVtt(vtt, -2)).toContain("00:00:08.000 --> 00:00:10.000");
+    expect(shiftVtt(vtt, 0)).toBe(vtt);
+  });
+
+  it("clamps shifted cues at zero", () => {
+    const vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n";
+    expect(shiftVtt(vtt, -10)).toContain("00:00:00.000 --> 00:00:00.000");
+  });
+
+  it("parses offset input in seconds or clock form", () => {
+    expect(parseOffsetInput("-45.5")).toBe(-45.5);
+    expect(parseOffsetInput("+2")).toBe(2);
+    expect(parseOffsetInput("1:30")).toBe(90);
+    expect(parseOffsetInput("0:01:30.5")).toBe(90.5);
+    expect(parseOffsetInput("0,5")).toBe(0.5);
+    expect(parseOffsetInput("abc")).toBeNull();
+    expect(parseOffsetInput("1:2:3:4")).toBeNull();
+    expect(parseOffsetInput("999999")).toBe(86_400);
   });
 });

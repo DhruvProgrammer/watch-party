@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbeddedAudio, EmbeddedSubtitle } from "../../../shared/protocol.ts";
-import { mediaTrackLabel } from "../../../shared/text.ts";
+import { mediaTrackLabel, parseOffsetInput } from "../../../shared/text.ts";
 import type { MediaController } from "../hooks/useMedia.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { Icon } from "./Icon.tsx";
@@ -56,6 +56,7 @@ export function SettingsSheet({
 }: SettingsSheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<number[]>([]);
+  const [offsetDraft, setOffsetDraft] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -186,7 +187,7 @@ export function SettingsSheet({
                         <button
                           className="btn btn-secondary btn-small"
                           type="button"
-                          onClick={() => subtitles.loadUrl(label, ready.url!)}
+                          onClick={() => void subtitles.loadUrl(label, ready.url!)}
                         >
                           Show
                         </button>
@@ -222,6 +223,48 @@ export function SettingsSheet({
                     <span className="muted">Only you see these. Subtitles are never synced.</span>
                   </span>
                 </label>
+                <div className="delay-row">
+                  <span className="field-label">Subtitle offset</span>
+                  <button className="btn btn-secondary btn-small" type="button" onClick={() => subtitles.nudge(-0.1)}>
+                    −0.1s
+                  </button>
+                  <span className="delay-value" aria-live="polite">
+                    {subtitles.offset > 0 ? "+" : ""}
+                    {subtitles.offset.toFixed(1)}s
+                  </span>
+                  <button className="btn btn-secondary btn-small" type="button" onClick={() => subtitles.nudge(0.1)}>
+                    +0.1s
+                  </button>
+                </div>
+                <form
+                  className="delay-row"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const parsed = parseOffsetInput(offsetDraft);
+                    if (parsed === null) return;
+                    subtitles.setOffset(parsed);
+                    setOffsetDraft("");
+                  }}
+                >
+                  <label className="sr-only" htmlFor="subtitle-offset">
+                    Subtitle offset in seconds or minutes:seconds
+                  </label>
+                  <input
+                    id="subtitle-offset"
+                    className="input"
+                    placeholder="-45.5 or 1:30"
+                    value={offsetDraft}
+                    onChange={(event) => setOffsetDraft(event.target.value)}
+                  />
+                  <button
+                    className="btn btn-secondary btn-small"
+                    type="submit"
+                    disabled={parseOffsetInput(offsetDraft) === null}
+                  >
+                    Apply
+                  </button>
+                </form>
+                <p className="sheet-note">Only you see this offset. Positive values show subtitles later.</p>
                 <button className="btn btn-ghost btn-small" type="button" onClick={subtitles.clear}>
                   Remove subtitles
                 </button>

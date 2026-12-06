@@ -267,7 +267,7 @@ export function Player({
       if (!ready) continue;
       if (ready.url) {
         const track = embeddedSubtitles.find((entry) => entry.index === index);
-        subtitles.loadUrl(track ? mediaTrackLabel(track, "subtitle") : `Track ${index + 1}`, ready.url);
+        void subtitles.loadUrl(track ? mediaTrackLabel(track, "subtitle") : `Track ${index + 1}`, ready.url);
       }
       setPendingSubtitles((previous) => previous.filter((entry) => entry !== index));
       break;
@@ -878,13 +878,13 @@ export function Player({
                     disabled={pending}
                     onClick={() => {
                       if (ready?.url) {
-                        subtitles.loadUrl(label, ready.url);
+                        void subtitles.loadUrl(label, ready.url);
                         setCcMenuOpen(false);
                         return;
                       }
                       setPendingSubtitles((previous) => [...previous, track.index]);
                       void onRequestSubtitle(track.index).then((result) => {
-                        if (result.url) subtitles.loadUrl(label, result.url);
+                        if (result.url) void subtitles.loadUrl(label, result.url);
                         if (result.url || !result.ok) {
                           setPendingSubtitles((previous) =>
                             previous.filter((index) => index !== track.index),
