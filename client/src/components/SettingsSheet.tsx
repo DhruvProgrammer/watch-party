@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { EmbeddedSubtitle } from "../../../shared/protocol.ts";
+import type { EmbeddedAudio, EmbeddedSubtitle } from "../../../shared/protocol.ts";
 import type { MediaController } from "../hooks/useMedia.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { Icon } from "./Icon.tsx";
@@ -14,6 +14,10 @@ interface SettingsSheetProps {
   onRequestSubtitle: (
     trackIndex: number,
   ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
+  embeddedAudio: EmbeddedAudio[];
+  audioReady: Record<number, { url?: string; error?: string }>;
+  audioLanguage: string | null;
+  onSelectAudio: (language: string) => void;
   inviteLink: string;
   copied: boolean;
   onCopyInvite: () => void;
@@ -36,6 +40,10 @@ export function SettingsSheet({
   embeddedSubtitles,
   subtitleReady,
   onRequestSubtitle,
+  embeddedAudio,
+  audioReady,
+  audioLanguage,
+  onSelectAudio,
   inviteLink,
   copied,
   onCopyInvite,
@@ -224,6 +232,51 @@ export function SettingsSheet({
               </p>
             ) : null}
           </section>
+
+          {embeddedAudio.length > 0 ? (
+            <section className="sheet-section">
+              <h3>Audio language</h3>
+              <div className="subtitle-list">
+                {embeddedAudio.map((track) => {
+                  const label = track.title || track.language || `Track ${track.index + 1}`;
+                  const selected = Boolean(
+                    track.language &&
+                      audioLanguage &&
+                      track.language.toLowerCase() === audioLanguage.toLowerCase(),
+                  );
+                  return (
+                    <div className="subtitle-row" key={track.index}>
+                      <span className="subtitle-name">
+                        {label}
+                        {selected ? " · selected" : ""}
+                      </span>
+                      {track.language ? (
+                        <button
+                          className="btn btn-secondary btn-small"
+                          type="button"
+                          onClick={() => onSelectAudio(track.language)}
+                          disabled={selected}
+                        >
+                          {selected ? "Playing" : "Set for everyone"}
+                        </button>
+                      ) : (
+                        <span className="muted">no language tag</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="sheet-note">
+                Everyone hears the same language. The alternate track is extracted on the server
+                the first time; that can take a while.
+              </p>
+              {embeddedAudio.some((track) => audioReady[track.index]?.error) ? (
+                <p className="form-error" role="alert">
+                  One audio track could not be extracted.
+                </p>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="sheet-section">
             <h3>Call</h3>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSubtitleTracks } from "../../server/src/subtitles.ts";
+import { parseAudioTracks, parseSubtitleTracks } from "../../server/src/subtitles.ts";
 
 describe("parseSubtitleTracks", () => {
   it("keeps subtitle streams in order with ordinal indices", () => {
@@ -22,5 +22,20 @@ describe("parseSubtitleTracks", () => {
     expect(parseSubtitleTracks({ streams: "nope" })).toEqual([]);
     const many = { streams: Array.from({ length: 12 }, () => ({ codec_type: "subtitle" })) };
     expect(parseSubtitleTracks(many)).toHaveLength(8);
+  });
+
+  it("parses audio streams with their own ordinals", () => {
+    const tracks = parseAudioTracks({
+      streams: [
+        { codec_type: "video" },
+        { codec_type: "audio", tags: { language: "eng", title: "English" } },
+        { codec_type: "subtitle", tags: { language: "eng" } },
+        { codec_type: "audio", tags: { language: "hin" } },
+      ],
+    });
+    expect(tracks).toEqual([
+      { index: 0, language: "eng", title: "English" },
+      { index: 1, language: "hin", title: "" },
+    ]);
   });
 });

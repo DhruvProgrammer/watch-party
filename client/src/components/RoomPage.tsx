@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useMedia } from "../hooks/useMedia.ts";
 import { usePeerMesh } from "../hooks/usePeerMesh.ts";
 import { useRoom, type ConnectionStatus } from "../hooks/useRoom.ts";
@@ -63,7 +63,9 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
     sendSignal,
     selectAudioLanguage,
     requestSubtitle,
+    requestAudio,
     subtitleReady,
+    audioReady,
     onSignal,
     leave,
     dismissNotice,
@@ -85,6 +87,35 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
   useEffect(() => {
     if (connection === "online") setMediaState(media.micOn, media.camOn);
   }, [media.micOn, media.camOn, connection, setMediaState]);
+
+  // Alternate audio: when the room picks a non-default track, extract it once
+  // and hand it to the player, which mutes the video and syncs the audio file.
+  const requestedAudioRef = useRef<Set<string>>(new Set());
+  const audioTracks = room?.embeddedAudio ?? [];
+  const selectedLanguage = room?.audioLanguage?.toLowerCase() ?? null;
+  const selectedAudioIndex = selectedLanguage
+    ? (audioTracks.find((track) => track.language?.toLowerCase() === selectedLanguage)?.index ?? null)
+    : null;
+  const defaultAudioIndex = audioTracks[0]?.index ?? null;
+  const alternateIndex =
+    selectedAudioIndex !== null && selectedAudioIndex !== defaultAudioIndex ? selectedAudioIndex : null;
+  const alternateReady = alternateIndex !== null ? audioReady[alternateIndex] : undefined;
+
+  useEffect(() => {
+    if (alternateIndex === null || alternateReady?.url) return;
+    const key = `${room?.videoUrl ?? ""}:${alternateIndex}`;
+    if (requestedAudioRef.current.has(key)) return;
+    requestedAudioRef.current.add(key);
+    void requestAudio(alternateIndex);
+  }, [alternateIndex, alternateReady, requestAudio, room?.videoUrl]);
+
+  const alternateAudio =
+    alternateIndex !== null && alternateReady?.url
+      ? {
+          url: alternateReady.url,
+          label: audioTracks.find((track) => track.index === alternateIndex)?.title ?? "Alternate audio",
+        }
+      : null;
 
   const copyInvite = async (): Promise<void> => {
     try {
@@ -238,6 +269,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               active={connection === "online"}
               subtitles={subtitles}
               selectAudioLanguage={selectAudioLanguage}
+              alternateAudio={alternateAudio}
             />
           ) : (
             <div className="stage-empty">
@@ -397,6 +429,10 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
         embeddedSubtitles={room.embeddedSubtitles}
         subtitleReady={subtitleReady}
         onRequestSubtitle={requestSubtitle}
+        embeddedAudio={room.embeddedAudio}
+        audioReady={audioReady}
+        audioLanguage={room.audioLanguage}
+        onSelectAudio={selectAudioLanguage}
         inviteLink={roomLink(roomId)}
         copied={copied}
         onCopyInvite={() => void copyInvite()}

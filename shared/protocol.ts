@@ -28,6 +28,13 @@ export interface EmbeddedSubtitle {
   title: string;
 }
 
+export interface EmbeddedAudio {
+  /** Audio ordinal: the N in ffmpeg's `-map 0:a:N`. */
+  index: number;
+  language: string;
+  title: string;
+}
+
 export interface SeekBarrier {
   id: number;
   reason: "seek";
@@ -56,6 +63,8 @@ export interface RoomState {
   audioLanguage: string | null;
   /** Subtitle tracks embedded in the current video, listed after probing. */
   embeddedSubtitles: EmbeddedSubtitle[];
+  /** Audio tracks embedded in the current video, listed after probing. */
+  embeddedAudio: EmbeddedAudio[];
   /** The room will resume once buffering and the seek barrier clear. */
   pendingResume: boolean;
   updatedAt: number;
@@ -154,6 +163,10 @@ export interface ClientToServerEvents {
     payload: { trackIndex: number },
     ack?: (result: { ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }) => void,
   ) => void;
+  "audio:extract": (
+    payload: { trackIndex: number },
+    ack?: (result: { ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }) => void,
+  ) => void;
   signal: (payload: { to: string; kind: SignalKind; payload: unknown }) => void;
   "clock:ping": (t0: number) => void;
 }
@@ -166,6 +179,7 @@ export interface ServerToClientEvents {
   "room:notice": (notice: Notice) => void;
   "clock:pong": (t0: number, serverTime: number) => void;
   "subtitle:ready": (payload: { trackIndex: number; url?: string; error?: string }) => void;
+  "audio:ready": (payload: { trackIndex: number; url?: string; error?: string }) => void;
   signal: (message: SignalMessage) => void;
 }
 

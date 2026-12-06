@@ -27,6 +27,7 @@ export interface RoomController {
   selfId: string;
   clock: ClockSync;
   subtitleReady: Record<number, { url?: string; error?: string }>;
+  audioReady: Record<number, { url?: string; error?: string }>;
   control: (action: "play" | "pause" | "seek", position?: number) => Promise<ControlAck>;
   setVideo: (url: string) => Promise<ControlAck>;
   reportBufferStart: () => void;
@@ -39,6 +40,9 @@ export interface RoomController {
   sendSignal: (to: string, kind: SignalKind, payload: unknown) => void;
   selectAudioLanguage: (language: string) => void;
   requestSubtitle: (
+    trackIndex: number,
+  ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
+  requestAudio: (
     trackIndex: number,
   ) => Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }>;
   onSignal: (handler: SignalHandler) => () => void;
@@ -68,6 +72,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
   const [joinError, setJoinError] = useState<string | null>(null);
   const [selfId, setSelfId] = useState<string>(() => getClientId());
   const [subtitleReady, setSubtitleReady] = useState<Record<number, { url?: string; error?: string }>>({});
+  const [audioReady, setAudioReady] = useState<Record<number, { url?: string; error?: string }>>({});
 
   const applyState = useCallback((next: RoomState, force = false): void => {
     if (!force) {
@@ -171,6 +176,12 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
         [payload.trackIndex]: { url: payload.url, error: payload.error },
       }));
     };
+    const onAudioReady = (payload: { trackIndex: number; url?: string; error?: string }): void => {
+      setAudioReady((previous) => ({
+        ...previous,
+        [payload.trackIndex]: { url: payload.url, error: payload.error },
+      }));
+    };
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
@@ -183,6 +194,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     socket.on("clock:pong", onPong);
     socket.on("signal", onSignal);
     socket.on("subtitle:ready", onSubtitleReady);
+    socket.on("audio:ready", onAudioReady);
 
     return () => {
       socket.off("connect", onConnect);
@@ -196,6 +208,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
       socket.off("clock:pong", onPong);
       socket.off("signal", onSignal);
       socket.off("subtitle:ready", onSubtitleReady);
+      socket.off("audio:ready", onAudioReady);
       if (clockTimerRef.current !== null) window.clearInterval(clockTimerRef.current);
       for (const timer of noticeTimersRef.current.values()) window.clearTimeout(timer);
       noticeTimersRef.current.clear();
@@ -282,6 +295,14 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     },
     [],
   );
+  const requestAudio = useCallback(
+    (trackIndex: number): Promise<{ ok: boolean; status?: "preparing" | "ready"; url?: string; error?: string }> => {
+      const socket = socketRef.current;
+      if (!socket?.connected) return Promise.resolve({ ok: false, error: "Not connected." });
+      return new Promise((resolve) => socket.emit("audio:extract", { trackIndex }, resolve));
+    },
+    [],
+  );
   const onSignal = useCallback((handler: SignalHandler): (() => void) => {
     signalHandlersRef.current.add(handler);
     return () => signalHandlersRef.current.delete(handler);
@@ -303,6 +324,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     selfId,
     clock: clockRef.current,
     subtitleReady,
+    audioReady,
     control,
     setVideo,
     reportBufferStart,
@@ -315,6 +337,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     sendSignal,
     selectAudioLanguage,
     requestSubtitle,
+    requestAudio,
     onSignal,
     leave,
     dismissNotice,

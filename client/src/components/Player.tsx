@@ -41,6 +41,8 @@ interface PlayerProps {
   active: boolean;
   subtitles: SubtitleController;
   selectAudioLanguage: (language: string) => void;
+  /** Extracted alternate audio track, played in lockstep with the muted video. */
+  alternateAudio: { url: string; label: string } | null;
 }
 
 function isIOS(): boolean {
@@ -78,6 +80,7 @@ export function Player({
   active,
   subtitles,
   selectAudioLanguage,
+  alternateAudio,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -102,6 +105,10 @@ export function Player({
   const [audioTracks, setAudioTracks] = useState<AudioTrackLike[]>([]);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const alternateAudioRef = useRef<HTMLAudioElement>(null);
+  const alternateActiveRef = useRef(false);
+  alternateActiveRef.current = Boolean(alternateAudio);
+  const audioPrefsRef = useRef({ volume: 1, muted: false });
 
   const reportedBufferRef = useRef(false);
   const lastBarrierRef = useRef<number | null>(null);
@@ -165,6 +172,55 @@ export function Player({
     };
   }, [subtitles.track, subtitles.enabled]);
 
+  // Play the extracted audio track in lockstep with the (muted) video.
+  useEffect(() => {
+    const audio = alternateAudioRef.current;
+    const video = videoRef.current;
+    if (!audio || !video) return;
+    if (!alternateAudio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      video.muted = audioPrefsRef.current.muted;
+      video.volume = audioPrefsRef.current.volume;
+      return;
+    }
+
+    video.muted = true;
+    audio.src = alternateAudio.url;
+    audio.volume = audioPrefsRef.current.volume;
+    audio.muted = audioPrefsRef.current.muted;
+    audio.load();
+
+    const sync = (): void => {
+      if (!audio.getAttribute("src")) return;
+      if (Math.abs(audio.currentTime - video.currentTime) > 0.35) {
+        audio.currentTime = video.currentTime;
+      }
+      audio.playbackRate = video.playbackRate;
+      if (video.paused && !audio.paused) audio.pause();
+      else if (!video.paused && audio.paused) void audio.play().catch(() => undefined);
+    };
+
+    const timer = window.setInterval(sync, 500);
+    audio.addEventListener("loadedmetadata", sync);
+    video.addEventListener("seeked", sync);
+    video.addEventListener("pause", sync);
+    video.addEventListener("play", sync);
+    sync();
+
+    return () => {
+      window.clearInterval(timer);
+      audio.removeEventListener("loadedmetadata", sync);
+      video.removeEventListener("seeked", sync);
+      video.removeEventListener("pause", sync);
+      video.removeEventListener("play", sync);
+      audio.pause();
+      audio.removeAttribute("src");
+      video.muted = audioPrefsRef.current.muted;
+    };
+  }, [alternateAudio]);
+
   const chooseLanguage = (track: AudioTrackLike): void => {
     const language = track.language || track.label;
     if (!language) return;
@@ -189,6 +245,24 @@ export function Player({
       setNeedsGesture(false);
     } catch {
       setNeedsGesture(true);
+    }
+  }, []);
+
+  /** Route volume/mute to the native video, or to the alternate audio when it is active. */
+  const applyAudioPrefs = useCallback((): void => {
+    const video = videoRef.current;
+    const audio = alternateAudioRef.current;
+    const prefs = audioPrefsRef.current;
+    if (video) {
+      if (alternateActiveRef.current) video.muted = true;
+      else {
+        video.volume = prefs.volume;
+        video.muted = prefs.muted;
+      }
+    }
+    if (audio) {
+      audio.volume = prefs.volume;
+      audio.muted = prefs.muted;
     }
   }, []);
 
@@ -359,9 +433,10 @@ export function Player({
   );
 
   const toggleMute = useCallback((): void => {
-    const video = videoRef.current;
-    if (video) video.muted = !video.muted;
-  }, []);
+    audioPrefsRef.current.muted = !audioPrefsRef.current.muted;
+    setMuted(audioPrefsRef.current.muted);
+    applyAudioPrefs();
+  }, [applyAudioPrefs]);
 
   const toggleFullscreen = useCallback((): void => {
     const shell = shellRef.current;
@@ -517,8 +592,10 @@ export function Player({
             }
           }}
           onVolumeChange={() => {
+            if (alternateActiveRef.current) return;
             const video = videoRef.current;
             if (!video) return;
+            audioPrefsRef.current = { volume: video.volume, muted: video.muted };
             setVolume(video.volume);
             setMuted(video.muted);
           }}
@@ -583,6 +660,8 @@ export function Player({
         ) : null}
       </div>
 
+      <audio ref={alternateAudioRef} className="alternate-audio" aria-hidden="true" />
+
       <div className="player-controls" role="group" aria-label="Player controls">
         <button
           className="icon-btn"
@@ -640,10 +719,11 @@ export function Player({
               value={muted ? 0 : volume}
               aria-label="Movie volume"
               onInput={(event) => {
-                const video = videoRef.current;
-                if (!video) return;
-                video.volume = Number(event.currentTarget.value);
-                video.muted = video.volume === 0;
+                const value = Number(event.currentTarget.value);
+                audioPrefsRef.current = { volume: value, muted: value === 0 };
+                setVolume(value);
+                setMuted(value === 0);
+                applyAudioPrefs();
               }}
             />
           ) : null}

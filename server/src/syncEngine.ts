@@ -1,6 +1,7 @@
 import { SYNC } from "../../shared/constants.ts";
 import type {
   ChatMessage,
+  EmbeddedAudio,
   EmbeddedSubtitle,
   MemberInfo,
   PauseReason,
@@ -47,6 +48,7 @@ export interface RoomCore {
   barrier: Barrier | null;
   audioLanguage: string | null;
   embeddedSubtitles: EmbeddedSubtitle[];
+  embeddedAudio: EmbeddedAudio[];
   duration: number | null;
   members: Record<string, Member>;
   chat: ChatMessage[];
@@ -82,6 +84,7 @@ export function createRoom(roomId: string, epoch: string, now: number): RoomCore
     barrier: null,
     audioLanguage: null,
     embeddedSubtitles: [],
+    embeddedAudio: [],
     duration: null,
     members: { ...EMPTY },
     chat: [],
@@ -248,6 +251,7 @@ export function setVideo(
         barrier: null,
         pendingResume: false,
         embeddedSubtitles: [],
+        embeddedAudio: [],
         duration: null,
         members,
       },
@@ -444,15 +448,21 @@ export function selectAudioLanguage(room: RoomCore, language: string, now: numbe
   return bump(room, { audioLanguage: language }, now);
 }
 
-/** Subtitle tracks found inside the current video by the server-side probe. */
-export function setEmbeddedSubtitles(
+/** Subtitle and audio tracks found inside the current video by the server-side probe. */
+export function setEmbeddedTracks(
   room: RoomCore,
-  tracks: EmbeddedSubtitle[],
+  tracks: { audio: EmbeddedAudio[]; subtitles: EmbeddedSubtitle[] },
   now: number,
 ): RoomCore {
-  const capped = tracks.slice(0, 8);
-  if (JSON.stringify(room.embeddedSubtitles) === JSON.stringify(capped)) return room;
-  return bump(room, { embeddedSubtitles: capped }, now);
+  const audio = tracks.audio.slice(0, 8);
+  const subtitles = tracks.subtitles.slice(0, 8);
+  if (
+    JSON.stringify(room.embeddedAudio) === JSON.stringify(audio) &&
+    JSON.stringify(room.embeddedSubtitles) === JSON.stringify(subtitles)
+  ) {
+    return room;
+  }
+  return bump(room, { embeddedAudio: audio, embeddedSubtitles: subtitles }, now);
 }
 
 export function addChat(room: RoomCore, message: ChatMessage, cap: number): RoomCore {
@@ -502,6 +512,7 @@ export function publicState(room: RoomCore, now: number): RoomState {
       : null,
     audioLanguage: room.audioLanguage,
     embeddedSubtitles: room.embeddedSubtitles,
+    embeddedAudio: room.embeddedAudio,
     pendingResume: room.pendingResume,
     updatedAt: room.updatedAt,
   };

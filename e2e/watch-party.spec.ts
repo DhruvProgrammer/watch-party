@@ -6,11 +6,13 @@ import { devices, expect, test, type Page } from "@playwright/test";
 let fixtureServer: Server;
 let videoUrl = "";
 let subsVideoUrl = "";
+let multiVideoUrl = "";
 
 test.beforeAll(async () => {
   const fixtures = new Map<string, Buffer>([
     ["/sample.webm", readFileSync(new URL("./fixtures/sample.webm", import.meta.url))],
     ["/sample-subs.webm", readFileSync(new URL("./fixtures/sample-subs.webm", import.meta.url))],
+    ["/sample-multi.webm", readFileSync(new URL("./fixtures/sample-multi.webm", import.meta.url))],
   ]);
   fixtureServer = createServer((req, res) => {
     const file = fixtures.get((req.url ?? "").split("?")[0] ?? "");
@@ -45,6 +47,7 @@ test.beforeAll(async () => {
   const port = typeof address === "object" && address ? address.port : 0;
   videoUrl = `http://127.0.0.1:${port}/sample.webm`;
   subsVideoUrl = `http://127.0.0.1:${port}/sample-subs.webm`;
+  multiVideoUrl = `http://127.0.0.1:${port}/sample-multi.webm`;
 });
 
 test.afterAll(() => {
@@ -297,6 +300,50 @@ test("embedded subtitles extract from the video and show only for the requester"
   expect(
     await bob.locator("video.player-video").evaluate((element: HTMLVideoElement) => element.textTracks.length),
   ).toBe(0);
+
+  await first.close();
+  await second.close();
+});
+
+test("audio language switches the room to an extracted track", async ({ browser }) => {
+  const first = await browser.newContext();
+  const second = await browser.newContext();
+  const alice = await first.newPage();
+  const bob = await second.newPage();
+  const roomId = await createRoom(alice, "Alice");
+  await enterRoom(bob, roomId, "Bob");
+
+  await alice.getByLabel("Direct video link").fill(multiVideoUrl);
+  await alice.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(alice.locator("video.player-video")).toBeVisible();
+  await alice.getByRole("button", { name: "Play for everyone" }).click();
+
+  await alice.getByRole("button", { name: "Settings" }).click();
+  await expect(alice.getByText("Audio language")).toBeVisible({ timeout: 20_000 });
+  await alice.getByRole("button", { name: "Set for everyone" }).nth(1).click();
+  await alice.keyboard.press("Escape");
+
+  const alternate = alice.locator("audio.alternate-audio");
+  await expect
+    .poll(() => alternate.evaluate((element: HTMLAudioElement) => element.src.includes("/api/audio/")), {
+      timeout: 40_000,
+    })
+    .toBe(true);
+  await expect
+    .poll(
+      () =>
+        alice.evaluate(() => {
+          const video = document.querySelector("video.player-video") as HTMLVideoElement | null;
+          const audio = document.querySelector("audio.alternate-audio") as HTMLAudioElement | null;
+          if (!video || !audio) return 99;
+          return Math.abs(audio.currentTime - video.currentTime);
+        }),
+      { timeout: 20_000 },
+    )
+    .toBeLessThan(1.5);
+  expect(
+    await alice.locator("video.player-video").evaluate((element: HTMLVideoElement) => element.muted),
+  ).toBe(true);
 
   await first.close();
   await second.close();

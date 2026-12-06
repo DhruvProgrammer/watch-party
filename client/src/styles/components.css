@@ -750,6 +750,12 @@ select.input {
   opacity: 0;
 }
 
+.alternate-audio {
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
 .tile-avatar {
   display: grid;
   place-items: center;

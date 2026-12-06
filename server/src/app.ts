@@ -10,7 +10,7 @@ import { loadConfig, type AppConfig } from "./config.ts";
 import { RoomManager } from "./rooms.ts";
 import { KeyedRateLimiter } from "./rateLimit.ts";
 import { registerSocketHandlers, type WatchServer } from "./socketHandlers.ts";
-import { clearRoomSubtitles, subtitleFile } from "./subtitles.ts";
+import { clearRoomSubtitles, subtitleFile, audioFile } from "./subtitles.ts";
 import { createTurnCredentials } from "./turnCredentials.ts";
 import { publicMembers, publicState } from "./syncEngine.ts";
 import { validateRoomId } from "./validate.ts";
@@ -157,6 +157,29 @@ export function createWatchApp(config: AppConfig = loadConfig()): WatchApp {
       return;
     }
     res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.sendFile(file);
+  });
+
+  app.get("/api/audio/:roomId/:file", (req, res) => {
+    const roomId = validateRoomId(req.params.roomId);
+    const match = /^(\d{1,2})\.m4a$/.exec(req.params.file);
+    if (!roomId || !match) {
+      res.status(400).end();
+      return;
+    }
+    const trackIndex = Number(match[1]);
+    const room = rooms.get(roomId);
+    if (!room || !room.embeddedAudio.some((track) => track.index === trackIndex)) {
+      res.status(404).end();
+      return;
+    }
+    const file = audioFile(roomId, trackIndex);
+    if (!existsSync(file)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader("Content-Type", "audio/mp4");
     res.setHeader("Cache-Control", "private, max-age=3600");
     res.sendFile(file);
   });
