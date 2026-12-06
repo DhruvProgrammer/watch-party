@@ -116,6 +116,8 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
           label: audioTracks.find((track) => track.index === alternateIndex)?.title ?? "Alternate audio",
         }
       : null;
+  const preparingAudio =
+    alternateIndex !== null && !alternateReady?.url && !alternateReady?.error;
 
   const copyInvite = async (): Promise<void> => {
     try {
@@ -272,6 +274,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               subtitleReady={subtitleReady}
               onRequestSubtitle={requestSubtitle}
               selectAudioLanguage={selectAudioLanguage}
+              preparingAudio={preparingAudio}
               alternateAudio={alternateAudio}
             />
           ) : (
@@ -303,6 +306,23 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
                 Couldn't connect mic/camera to {failedPeers.map((member) => member.name).join(", ")}.
                 This network needs a TURN relay.
               </span>
+            </div>
+          ) : null}
+
+          {preparingAudio ? (
+            <div className="banner banner-warn" role="status">
+              <Icon name="headphones" size={16} />
+              <span>
+                Preparing the alternate audio… the server reads the whole video once, so this can
+                take several minutes for a large file.
+              </span>
+            </div>
+          ) : null}
+
+          {alternateReady?.error ? (
+            <div className="banner banner-error" role="alert">
+              <Icon name="warning" size={16} />
+              <span>Could not extract that audio track. Try another language or reload the video.</span>
             </div>
           ) : null}
 
