@@ -1,0 +1,583 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ControlAck, RoomState } from "../../../shared/protocol.ts";
+import { clampSeek, driftDecision, expectedPosition } from "../../../shared/syncMath.ts";
+import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.ts";
+import { formatTime } from "../lib/format.ts";
+import { Icon } from "./Icon.tsx";
+
+interface PlayerProps {
+  room: RoomState;
+  serverNow: () => number;
+  control: (action: "play" | "pause" | "seek", position?: number) => Promise<ControlAck>;
+  reportBufferStart: () => void;
+  reportBufferReady: () => void;
+  reportBarrierReady: (barrierId: number) => void;
+  reportVideoLoaded: (duration: number | null) => void;
+  micOn: boolean;
+  camOn: boolean;
+  onToggleMic: () => void;
+  onToggleCam: () => void;
+  /** False while the socket is reconnecting or gone: pause instead of drifting alone. */
+  active: boolean;
+}
+
+function isIOS(): boolean {
+  return (
+    /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+function mediaErrorMessage(video: HTMLVideoElement): string {
+  const code = video.error?.code;
+  if (code === 2) {
+    // MEDIA_ERR_NETWORK
+    return "The video could not be downloaded. The link may have expired, be blocked by the host, or need a different network.";
+  }
+  if (code === 3 || code === 4) {
+    // MEDIA_ERR_DECODE / MEDIA_ERR_SRC_NOT_SUPPORTED
+    return "This format can't play here. Try an MP4 file with H.264 video and AAC audio.";
+  }
+  return "The video stopped unexpectedly. Try reloading the link.";
+}
+
+export function Player({
+  room,
+  serverNow,
+  control,
+  reportBufferStart,
+  reportBufferReady,
+  reportBarrierReady,
+  reportVideoLoaded,
+  micOn,
+  camOn,
+  onToggleMic,
+  onToggleCam,
+  active,
+}: PlayerProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+  const serverNowRef = useRef(serverNow);
+  serverNowRef.current = serverNow;
+
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
+  const [fakeFullscreen, setFakeFullscreen] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [ended, setEnded] = useState(false);
+  const [pendingSeek, setPendingSeek] = useState<number | null>(null);
+  const [showControls, setShowControls] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
+
+  const reportedBufferRef = useRef(false);
+  const lastBarrierRef = useRef<number | null>(null);
+  const pendingBarrierRef = useRef<number | null>(null);
+  const bufferTimerRef = useRef<number | null>(null);
+  const resumeTimerRef = useRef<number | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const ios = useMemo(isIOS, []);
+
+  // A lost or replaced connection must not keep playing audio alone.
+  useEffect(() => {
+    if (active) return;
+    videoRef.current?.pause();
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  }, [active]);
+
+  const attemptPlay = useCallback(async (): Promise<void> => {
+    if (!activeRef.current) return;
+    const video = videoRef.current;
+    if (!video || !video.paused) return;
+    try {
+      await video.play();
+      setNeedsGesture(false);
+    } catch {
+      setNeedsGesture(true);
+    }
+  }, []);
+
+  const clearBufferTimer = useCallback((): void => {
+    if (bufferTimerRef.current !== null) {
+      window.clearTimeout(bufferTimerRef.current);
+      bufferTimerRef.current = null;
+    }
+  }, []);
+
+  // Load the source, with hls.js only where HLS is not native.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !room.videoUrl) return;
+    let cancelled = false;
+    let hls: { destroy: () => void } | null = null;
+    setMediaError(null);
+    setEnded(false);
+    setNeedsGesture(false);
+    setMediaReady(false);
+
+    const url = room.videoUrl;
+    const isHls = /\.m3u8(\?|#|$)/i.test(url);
+    const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
+
+    if (isHls && !nativeHls) {
+      void import("hls.js").then(({ default: Hls }) => {
+        if (cancelled || !Hls.isSupported()) {
+          if (!cancelled) video.src = url;
+          return;
+        }
+        const instance = new Hls({ enableWorker: true });
+        hls = instance;
+        instance.loadSource(url);
+        instance.attachMedia(video);
+        instance.on(Hls.Events.ERROR, (_event, data) => {
+          if (data.fatal) setMediaError("This stream could not be played. It may have expired or blocked this site.");
+        });
+      });
+    } else {
+      video.src = url;
+      video.load();
+    }
+
+    return () => {
+      cancelled = true;
+      hls?.destroy();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [room.videoUrl]);
+
+  // Apply authoritative room state to the media element.
+  useEffect(() => {
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    const video = videoRef.current;
+    if (!video || !room.videoUrl || !mediaReady || video.readyState < 1) return;
+    const expected = clampSeek(
+      expectedPosition(room, serverNowRef.current()),
+      Number.isFinite(video.duration) ? video.duration : null,
+    );
+    let didSeek = false;
+
+    if (room.status === "playing") {
+      if (Math.abs(video.currentTime - expected) > 0.4) {
+        video.currentTime = expected;
+        didSeek = true;
+      }
+      const delay = room.anchorTime - serverNowRef.current();
+      // A scheduled group resume is authoritative: never start before its anchor.
+      if (delay > 50) {
+        resumeTimerRef.current = window.setTimeout(() => {
+          resumeTimerRef.current = null;
+          const state = roomRef.current;
+          if (!activeRef.current || state.status !== "playing") return;
+          void attemptPlay();
+        }, delay);
+      } else {
+        void attemptPlay();
+      }
+      video.playbackRate = 1;
+    } else {
+      if (!video.paused) video.pause();
+      if (Math.abs(video.currentTime - expected) > 0.4) {
+        video.currentTime = expected;
+        didSeek = true;
+      }
+      video.playbackRate = 1;
+      setNeedsGesture(false);
+    }
+
+    if (room.barrier && lastBarrierRef.current !== room.barrier.id) {
+      if (didSeek || video.seeking || Math.abs(video.currentTime - expected) > 0.1) {
+        pendingBarrierRef.current = room.barrier.id;
+        if (!didSeek && !video.seeking) video.currentTime = expected;
+      } else {
+        lastBarrierRef.current = room.barrier.id;
+        reportBarrierReady(room.barrier.id);
+      }
+    }
+  }, [room, mediaReady, attemptPlay, reportBarrierReady]);
+
+  // Drift correction: hard seek, soft rate nudge, or nothing.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      const state = roomRef.current;
+      if (!video || !state.videoUrl || !activeRef.current) return;
+      if (state.status !== "playing") return;
+      if (serverNowRef.current() < state.anchorTime) return;
+      // The room is playing but this element is paused (OS pause, headphones
+      // unplugged, backgrounding): try to rejoin instead of silently diverging.
+      if (video.paused) {
+        if (!video.ended && video.readyState >= 1) void attemptPlay();
+        return;
+      }
+      if (video.seeking || state.buffering.length > 0 || state.barrier) return;
+      const expected = expectedPosition(state, serverNowRef.current());
+      const decision = driftDecision(expected - video.currentTime);
+      if (decision.action === "seek") video.currentTime = expected;
+      else video.playbackRate = decision.action === "nudge" ? decision.rate : 1;
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [attemptPlay]);
+
+  const unlockPlayback = async (): Promise<void> => {
+    const video = videoRef.current;
+    if (!video) return;
+    const state = roomRef.current;
+    if (state.status !== "playing") {
+      // The room paused while the prompt was up: sync the frame, do not play alone.
+      setNeedsGesture(false);
+      const expected = expectedPosition(state, serverNowRef.current());
+      if (Math.abs(video.currentTime - expected) > 0.1) video.currentTime = expected;
+      return;
+    }
+    try {
+      await video.play();
+      setNeedsGesture(false);
+    } catch {
+      setNeedsGesture(true);
+    }
+  };
+
+  const togglePlay = useCallback((): void => {
+    if (needsGesture) {
+      void unlockPlayback();
+      return;
+    }
+    if (ended) {
+      setEnded(false);
+      void control("seek", 0).then(() => control("play"));
+      return;
+    }
+    void control(roomRef.current.status === "playing" ? "pause" : "play");
+  }, [control, ended, needsGesture]);
+
+  const seekBy = useCallback(
+    (seconds: number): void => {
+      const video = videoRef.current;
+      if (!video) return;
+      void control("seek", clampSeek(video.currentTime + seconds, video.duration));
+    },
+    [control],
+  );
+
+  const toggleMute = useCallback((): void => {
+    const video = videoRef.current;
+    if (video) video.muted = !video.muted;
+  }, []);
+
+  const toggleFullscreen = useCallback((): void => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    if (fakeFullscreen) {
+      setFakeFullscreen(false);
+      return;
+    }
+    if (ios || !document.fullscreenEnabled || !shell.requestFullscreen) {
+      setFakeFullscreen(true);
+      return;
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void shell.requestFullscreen().catch(() => setFakeFullscreen(true));
+    }
+  }, [fakeFullscreen, ios]);
+
+  useKeyboardShortcuts({ togglePlay, seekBy, toggleMute, toggleFullscreen }, Boolean(room.videoUrl));
+
+  useEffect(() => {
+    const onFullscreenChange = (): void => setNativeFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!fakeFullscreen) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setFakeFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fakeFullscreen]);
+
+  useEffect(() => {
+    if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    if (!playing) {
+      setShowControls(true);
+      return;
+    }
+    hideTimerRef.current = window.setTimeout(() => setShowControls(false), 3000);
+    return () => {
+      if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [playing]);
+
+  const pokeControls = (): void => {
+    setShowControls(true);
+    if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    if (playing) hideTimerRef.current = window.setTimeout(() => setShowControls(false), 3000);
+  };
+
+  const mixedContent = room.videoUrl?.startsWith("http:") && window.location.protocol === "https:";
+  const fullscreen = nativeFullscreen || fakeFullscreen;
+  const seekValue = pendingSeek ?? currentTime;
+  const maxDuration = duration || 0;
+
+  return (
+    <div
+      ref={shellRef}
+      className={`player-shell${fullscreen ? " is-fullscreen" : ""}${showControls || !playing ? " show-controls" : ""}`}
+      onPointerMove={pokeControls}
+    >
+      <div className="player-stage">
+        <video
+          ref={videoRef}
+          className="player-video"
+          playsInline
+          preload="metadata"
+          onClick={() => {
+            pokeControls();
+            if (!needsGesture) togglePlay();
+          }}
+          onLoadedMetadata={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+            setMediaReady(true);
+            reportVideoLoaded(Number.isFinite(video.duration) ? video.duration : null);
+          }}
+          onTimeUpdate={() => {
+            const video = videoRef.current;
+            if (video) setCurrentTime(video.currentTime);
+          }}
+          onPlay={() => {
+            setPlaying(true);
+            setEnded(false);
+          }}
+          onPause={() => {
+            setPlaying(false);
+            const video = videoRef.current;
+            const state = roomRef.current;
+            if (!video || video.ended || state.status !== "playing") return;
+            // A pause we did not ask for (OS, device change, backgrounding):
+            // retry shortly unless the room itself pauses in the meantime.
+            window.setTimeout(() => {
+              if (!activeRef.current) return;
+              if (roomRef.current.status === "playing" && !videoRef.current?.ended) void attemptPlay();
+            }, 600);
+          }}
+          onWaiting={() => {
+            const video = videoRef.current;
+            if (!video || roomRef.current.status !== "playing" || video.paused) return;
+            clearBufferTimer();
+            bufferTimerRef.current = window.setTimeout(() => {
+              bufferTimerRef.current = null;
+              if (video.readyState < 3 && !video.paused) {
+                reportedBufferRef.current = true;
+                reportBufferStart();
+              }
+            }, 800);
+          }}
+          onCanPlay={() => {
+            clearBufferTimer();
+            if (reportedBufferRef.current) {
+              reportedBufferRef.current = false;
+              reportBufferReady();
+            }
+          }}
+          onPlaying={() => {
+            clearBufferTimer();
+            if (reportedBufferRef.current) {
+              reportedBufferRef.current = false;
+              reportBufferReady();
+            }
+          }}
+          onSeeked={() => {
+            const pending = pendingBarrierRef.current;
+            pendingBarrierRef.current = null;
+            if (
+              pending !== null &&
+              roomRef.current.barrier?.id === pending &&
+              lastBarrierRef.current !== pending
+            ) {
+              lastBarrierRef.current = pending;
+              reportBarrierReady(pending);
+            }
+          }}
+          onVolumeChange={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            setVolume(video.volume);
+            setMuted(video.muted);
+          }}
+          onEnded={() => {
+            setEnded(true);
+            setPlaying(false);
+          }}
+          onError={() => {
+            const video = videoRef.current;
+            if (video) setMediaError(mediaErrorMessage(video));
+          }}
+        />
+
+        {!playing && !needsGesture && room.status === "playing" && !mediaError ? (
+          <div className="player-spinner" role="status" aria-label="Loading video" />
+        ) : null}
+
+        {room.buffering.length > 0 ? (
+          <div className="player-waiting" role="status">
+            <span className="spinner" aria-hidden="true" />
+            Waiting for {room.buffering.map((member) => member.name).join(", ")}…
+          </div>
+        ) : null}
+
+        {room.barrier ? (
+          <div className="player-waiting" role="status">
+            <span className="spinner" aria-hidden="true" />
+            Syncing everyone after the seek…
+          </div>
+        ) : null}
+
+        {mixedContent ? (
+          <div className="player-alert" role="alert">
+            This link uses http:// on an https page, so the browser will block it. Use an https link.
+          </div>
+        ) : null}
+
+        {mediaError ? (
+          <div className="player-error" role="alert">
+            <Icon name="warning" size={28} />
+            <p>{mediaError}</p>
+            <p className="player-error-hint">MP4 (H.264 + AAC) works best. MKV, HEVC and AC3 usually do not.</p>
+          </div>
+        ) : null}
+
+        {needsGesture && !mediaError ? (
+          <button className="player-gesture" type="button" onClick={() => void unlockPlayback()}>
+            <span className="player-gesture-icon" aria-hidden="true">
+              <Icon name="play" size={28} />
+            </span>
+            Tap to join playback
+          </button>
+        ) : null}
+
+        {ended ? (
+          <div className="player-ended">
+            <p>That's the end.</p>
+            <button className="btn btn-secondary" type="button" onClick={togglePlay}>
+              Watch again
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="player-controls" role="group" aria-label="Player controls">
+        <button
+          className="icon-btn"
+          type="button"
+          onClick={togglePlay}
+          aria-label={
+            ended
+              ? "Replay for everyone"
+              : room.status === "playing"
+                ? "Pause for everyone"
+                : "Play for everyone"
+          }
+        >
+          <Icon name={ended ? "skip" : room.status === "playing" ? "pause" : "play"} />
+        </button>
+
+        <span className="player-time">{formatTime(seekValue)}</span>
+
+        <input
+          className="range player-seek"
+          type="range"
+          min={0}
+          max={maxDuration || 0}
+          step={0.1}
+          value={Math.min(seekValue, maxDuration || 0)}
+          aria-label="Seek in the video"
+          onInput={(event) => setPendingSeek(Number(event.currentTarget.value))}
+          onPointerUp={() => {
+            if (pendingSeek !== null) {
+              void control("seek", pendingSeek);
+              setPendingSeek(null);
+            }
+          }}
+          onKeyUp={() => {
+            if (pendingSeek !== null) {
+              void control("seek", pendingSeek);
+              setPendingSeek(null);
+            }
+          }}
+        />
+
+        <span className="player-time player-time-total">{formatTime(maxDuration)}</span>
+
+        <div className="player-volume">
+          <button className="icon-btn" type="button" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
+            <Icon name={muted || volume === 0 ? "mute" : "volume"} />
+          </button>
+          {!ios ? (
+            <input
+              className="range player-volume-range"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              aria-label="Movie volume"
+              onInput={(event) => {
+                const video = videoRef.current;
+                if (!video) return;
+                video.volume = Number(event.currentTarget.value);
+                video.muted = video.volume === 0;
+              }}
+            />
+          ) : null}
+        </div>
+
+        <button className="icon-btn" type="button" onClick={toggleFullscreen} aria-label="Toggle fullscreen">
+          <Icon name="fullscreen" />
+        </button>
+
+        {fullscreen ? (
+          <>
+            <button
+              className="icon-btn"
+              type="button"
+              onClick={onToggleMic}
+              aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+              aria-pressed={micOn}
+            >
+              <Icon name={micOn ? "mic" : "mic-off"} />
+            </button>
+            <button
+              className="icon-btn"
+              type="button"
+              onClick={onToggleCam}
+              aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+              aria-pressed={camOn}
+            >
+              <Icon name={camOn ? "camera" : "camera-off"} />
+            </button>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}

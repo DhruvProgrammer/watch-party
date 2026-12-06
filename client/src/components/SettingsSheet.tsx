@@ -1,0 +1,180 @@
+import { useEffect, useRef } from "react";
+import type { MediaController } from "../hooks/useMedia.ts";
+import { Icon } from "./Icon.tsx";
+
+interface SettingsSheetProps {
+  open: boolean;
+  onClose: () => void;
+  media: MediaController;
+  inviteLink: string;
+  copied: boolean;
+  onCopyInvite: () => void;
+  onLeave: () => void;
+}
+
+const SHORTCUTS: Array<[string, string]> = [
+  ["Space / K", "Play or pause for everyone"],
+  ["← / →", "Seek back or forward 10 seconds"],
+  ["M", "Mute the movie locally"],
+  ["F", "Fullscreen (or full-viewport on iPhone)"],
+  ["Esc", "Leave fullscreen"],
+];
+
+export function SettingsSheet({
+  open,
+  onClose,
+  media,
+  inviteLink,
+  copied,
+  onCopyInvite,
+  onLeave,
+}: SettingsSheetProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="sheet-dialog"
+      aria-labelledby="settings-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="sheet">
+        <header className="sheet-header">
+          <h2 id="settings-title">Room settings</h2>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="Close settings">
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="sheet-body">
+          <section className="sheet-section">
+            <h3>Invite</h3>
+            <div className="copy-row">
+              <input
+                className="input"
+                value={inviteLink}
+                readOnly
+                aria-label="Invite link"
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <button className="btn btn-secondary" type="button" onClick={onCopyInvite}>
+                <Icon name="copy" size={16} /> {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Devices</h3>
+            <label className="field">
+              <span className="field-label">Microphone</span>
+              <select
+                className="input"
+                value={media.micId ?? ""}
+                onChange={(event) => void media.selectMic(event.target.value)}
+                disabled={media.devices.mics.length === 0}
+              >
+                <option value="">{media.devices.mics.length ? "Default microphone" : "No microphone found"}</option>
+                {media.devices.mics.map((device, index) => (
+                  <option value={device.deviceId} key={device.deviceId}>
+                    {device.label || `Microphone ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">Camera</span>
+              <select
+                className="input"
+                value={media.camId ?? ""}
+                onChange={(event) => void media.selectCam(event.target.value)}
+                disabled={media.devices.cams.length === 0}
+              >
+                <option value="">{media.devices.cams.length ? "Default camera" : "No camera found"}</option>
+                {media.devices.cams.map((device, index) => (
+                  <option value={device.deviceId} key={device.deviceId}>
+                    {device.label || `Camera ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Call</h3>
+            <label className="switch-row">
+              <input
+                type="checkbox"
+                checked={media.audioOnly}
+                onChange={(event) => media.setAudioOnly(event.target.checked)}
+              />
+              <span>
+                <strong>Audio only</strong>
+                <span className="muted">Save bandwidth on weak mobile data. Camera turns off.</span>
+              </span>
+            </label>
+            <p className="sheet-note">
+              <Icon name="headphones" size={16} /> Headphones prevent the movie's sound from echoing
+              back through your mic.
+            </p>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Keyboard shortcuts</h3>
+            <div className="table-scroll">
+              <table className="data-table">
+                <colgroup>
+                  <col style={{ width: "30%" }} />
+                  <col style={{ width: "70%" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">Keys</th>
+                    <th scope="col">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SHORTCUTS.map(([keys, action]) => (
+                    <tr key={keys}>
+                      <td>
+                        <kbd>{keys}</kbd>
+                      </td>
+                      <td>{action}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Privacy</h3>
+            <p className="sheet-note">
+              Camera and mic media go directly between browsers. Nothing is recorded or stored by
+              this app. Video links live in memory and disappear with the room.
+            </p>
+          </section>
+
+          <button className="btn btn-danger btn-block" type="button" onClick={onLeave}>
+            Leave room
+          </button>
+        </div>
+      </section>
+    </dialog>
+  );
+}
