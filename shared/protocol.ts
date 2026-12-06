@@ -33,6 +33,8 @@ export interface EmbeddedAudio {
   index: number;
   language: string;
   title: string;
+  /** Track start relative to the video's start, in seconds. */
+  startOffset: number;
 }
 
 export interface SeekBarrier {
