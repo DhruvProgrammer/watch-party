@@ -19,6 +19,8 @@ interface SettingsSheetProps {
   audioReady: Record<number, { url?: string; error?: string }>;
   audioLanguage: string | null;
   onSelectAudio: (language: string) => void;
+  audioDelay: number;
+  onAudioDelayChange: (value: number) => void;
   inviteLink: string;
   copied: boolean;
   onCopyInvite: () => void;
@@ -45,6 +47,8 @@ export function SettingsSheet({
   audioReady,
   audioLanguage,
   onSelectAudio,
+  audioDelay,
+  onAudioDelayChange,
   inviteLink,
   copied,
   onCopyInvite,
@@ -295,6 +299,39 @@ export function SettingsSheet({
             <p className="sheet-note">
               <Icon name="headphones" size={16} /> Headphones prevent the movie's sound from echoing
               back through your mic.
+            </p>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Playback</h3>
+            <div className="delay-row">
+              <span className="field-label">Audio delay</span>
+              <button
+                className="btn btn-secondary btn-small"
+                type="button"
+                onClick={() => onAudioDelayChange(audioDelay - 0.1)}
+              >
+                −0.1s
+              </button>
+              <span className="delay-value" aria-live="polite">
+                {audioDelay > 0 ? "+" : ""}
+                {audioDelay.toFixed(1)}s
+              </span>
+              <button
+                className="btn btn-secondary btn-small"
+                type="button"
+                onClick={() => onAudioDelayChange(audioDelay + 0.1)}
+              >
+                +0.1s
+              </button>
+              {audioDelay !== 0 ? (
+                <button className="btn btn-ghost btn-small" type="button" onClick={() => onAudioDelayChange(0)}>
+                  Reset
+                </button>
+              ) : null}
+            </div>
+            <p className="sheet-note">
+              Only affects this device. Positive values play the alternate audio later.
             </p>
           </section>
 
