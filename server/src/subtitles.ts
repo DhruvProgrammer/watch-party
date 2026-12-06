@@ -176,6 +176,40 @@ export async function clearRoomSubtitles(roomId: string): Promise<void> {
   await rm(subtitleDir(roomId), { recursive: true, force: true });
 }
 
+/**
+ * Extract every listed audio and subtitle track in one ffmpeg pass.
+ * The remote input is read once, so later language choices are instant.
+ */
+export async function extractMediaTracks(
+  url: string,
+  roomId: string,
+  audioIndices: number[],
+  subtitleIndices: number[],
+): Promise<void> {
+  if (audioIndices.length === 0 && subtitleIndices.length === 0) return;
+  await mkdir(subtitleDir(roomId), { recursive: true });
+  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", url];
+  for (const index of audioIndices) {
+    args.push(
+      "-map",
+      `0:a:${index}`,
+      "-c:a",
+      "aac",
+      "-ac",
+      "2",
+      "-b:a",
+      "160k",
+      "-movflags",
+      "+faststart",
+      audioFile(roomId, index),
+    );
+  }
+  for (const index of subtitleIndices) {
+    args.push("-map", `0:s:${index}`, "-c:s", "webvtt", subtitleFile(roomId, index));
+  }
+  await run("ffmpeg", args, 0);
+}
+
 export async function subtitleExists(roomId: string, trackIndex: number): Promise<boolean> {
   try {
     const info = await stat(subtitleFile(roomId, trackIndex));
