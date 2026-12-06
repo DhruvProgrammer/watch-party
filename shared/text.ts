@@ -29,7 +29,7 @@ export function parseRoomInput(raw: string): string | null {
   return /^[A-Za-z0-9_-]{8,32}$/.test(candidate) ? candidate : null;
 }
 
-/** Convert common ISO 639-2/639-1 codes to a readable language name. */
+/** ISO 639-2/639-3 codes mapped to their ISO 639-1 equivalents where one exists. */
 const ISO3_TO_ISO1: Record<string, string> = {
   hin: "hi",
   eng: "en",
@@ -85,18 +85,35 @@ const ISO3_TO_ISO1: Record<string, string> = {
   ori: "or",
 };
 
+/** Common English names where CLDR prefers a different label. */
+const LANGUAGE_LABEL_OVERRIDES: Record<string, string> = {
+  bn: "Bengali",
+};
+
 export function languageName(code: string | null | undefined): string | null {
   if (!code) return null;
-  const primary = code.toLowerCase().split(/[-_]/)[0]?.trim();
-  if (!primary || primary === "und" || primary === "unknown" || primary === "mul") return null;
-  const iso1 = ISO3_TO_ISO1[primary] ?? (/^[a-z]{2}$/.test(primary) ? primary : null);
-  if (!iso1) return null;
-  try {
-    const display = new Intl.DisplayNames(["en"], { type: "language" }).of(iso1);
-    return display && display.toLowerCase() !== iso1 ? display : null;
-  } catch {
-    return null;
+  const value = code.trim().toLowerCase().replace(/_/g, "-");
+  if (!value) return null;
+  const primary = value.split("-")[0]!;
+  if (["und", "unknown", "mul", "zxx"].includes(primary)) return null;
+
+  const base = ISO3_TO_ISO1[primary] ?? primary;
+  // Keep region/script subtags so en-IN, es-419, zh-Hant and pt-BR read naturally.
+  const rest = value.slice(primary.length);
+  // CLDR sometimes prefers a less familiar English name (bn -> "Bangla").
+  const override = rest === "" ? LANGUAGE_LABEL_OVERRIDES[base] : undefined;
+  if (override) return override;
+  for (const candidate of [`${base}${rest}`, base]) {
+    try {
+      const display = new Intl.DisplayNames(["en"], { type: "language" }).of(candidate);
+      if (display && display.toLowerCase() !== candidate && !/unknown/i.test(display)) {
+        return display;
+      }
+    } catch {
+      // unsupported tag: try the next candidate
+    }
   }
+  return null;
 }
 
 /** Human label for an embedded audio/subtitle track: language first, title as fallback. */
