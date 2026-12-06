@@ -5,6 +5,8 @@ import type {
   ChatMessage,
   ClientToServerEvents,
   ControlAck,
+  EmbeddedAudio,
+  EmbeddedSubtitle,
   InterServerEvents,
   JoinAck,
   ServerToClientEvents,
@@ -17,7 +19,6 @@ import { isSignalKind, isValidSignalPayload } from "./signaling.ts";
 import {
   audioExists,
   audioUrl,
-  clearRoomSubtitles,
   extractMediaTracks,
   probeMediaTracks,
   subtitleExists,
@@ -116,57 +117,49 @@ export function registerSocketHandlers(
   const ipVideoLimiter = new KeyedRateLimiter(30, 5);
   const ipMiscLimiter = new KeyedRateLimiter(120, 60);
   const ipSignalLimiter = new KeyedRateLimiter(600, 300);
-  /** roomId -> running extraction. One pass serves every track in the room. */
+  /** videoUrl -> the single running pass that extracts every track of that file. */
   const extractionJobs = new Map<string, Promise<void>>();
   const MAX_EXTRACTION_JOBS = 2;
 
-  const prepareRoomTracks = (
-    room: RoomCore,
-    audioIndices: number[],
-    subtitleIndices: number[],
+  /** Start (or join) the one-pass extraction for a movie, then tell every room on it. */
+  const ensureTracks = (
+    videoUrl: string,
+    audio: EmbeddedAudio[],
+    subtitles: EmbeddedSubtitle[],
   ): "started" | "running" | "busy" => {
-    const roomId = room.roomId;
-    const videoUrl = room.videoUrl;
-    if (!videoUrl) return "busy";
-    if (extractionJobs.has(roomId)) return "running";
+    if (extractionJobs.has(videoUrl)) return "running";
     if (extractionJobs.size >= MAX_EXTRACTION_JOBS) return "busy";
     const job = (async () => {
+      let failed = false;
       try {
-        await extractMediaTracks(videoUrl, roomId, audioIndices, subtitleIndices);
-        const current = rooms.get(roomId);
-        if (current?.videoUrl !== videoUrl) return;
-        for (const index of audioIndices) {
-          if (await audioExists(roomId, index)) {
-            io.to(roomId).emit("audio:ready", { trackIndex: index, url: audioUrl(roomId, index) });
-          }
-        }
-        for (const index of subtitleIndices) {
-          if (await subtitleExists(roomId, index)) {
-            io.to(roomId).emit("subtitle:ready", {
-              trackIndex: index,
-              url: subtitleUrl(roomId, index),
-            });
-          }
-        }
+        await extractMediaTracks(videoUrl, audio, subtitles);
       } catch {
-        for (const index of audioIndices) {
-          io.to(roomId).emit("audio:ready", {
-            trackIndex: index,
-            error: "Could not extract that audio track.",
-          });
-        }
-        for (const index of subtitleIndices) {
-          io.to(roomId).emit("subtitle:ready", {
-            trackIndex: index,
-            error: "Could not extract that subtitle track.",
-          });
-        }
+        failed = true;
       } finally {
-        extractionJobs.delete(roomId);
-        if (rooms.get(roomId)?.videoUrl !== videoUrl) await clearRoomSubtitles(roomId);
+        extractionJobs.delete(videoUrl);
+      }
+      // Every room currently on this movie gets every track, not just the one that asked.
+      for (const target of rooms.all()) {
+        if (target.videoUrl !== videoUrl) continue;
+        for (const track of audio) {
+          io.to(target.roomId).emit(
+            "audio:ready",
+            failed
+              ? { trackIndex: track.index, error: "Could not extract that audio track." }
+              : { trackIndex: track.index, url: audioUrl(target.roomId, track.index) },
+          );
+        }
+        for (const track of subtitles) {
+          io.to(target.roomId).emit(
+            "subtitle:ready",
+            failed
+              ? { trackIndex: track.index, error: "Could not extract that subtitle track." }
+              : { trackIndex: track.index, url: subtitleUrl(target.roomId, track.index) },
+          );
+        }
       }
     })();
-    extractionJobs.set(roomId, job);
+    extractionJobs.set(videoUrl, job);
     return "started";
   };
   const buckets = new WeakMap<
@@ -411,14 +404,42 @@ export function registerSocketHandlers(
       notice(room.roomId, `${member.name} loaded a new video`, "info");
       respond(ack, { ok: true, state: publicState(result.room, now()) });
 
-      // Metadata probe is cheap; extraction only starts when someone asks for a track.
-      void clearRoomSubtitles(room.roomId);
+      // Probe is cheap (header only). Then start ONE pass that pulls every track
+      // out, so a language switch usually finds the file already prepared.
       void probeMediaTracks(validation.url)
-        .then((tracks) => {
+        .then(async (tracks) => {
           const current = rooms.get(room.roomId);
           if (!current || current.videoUrl !== validation.url) return;
           const next = setEmbeddedTracks(current, tracks, now());
           if (next.version !== current.version) commit(next);
+          const latest = rooms.get(room.roomId) ?? next;
+          const total = latest.embeddedAudio.length + latest.embeddedSubtitles.length;
+          if (total === 0) return;
+          const [audioCached, subtitlesCached] = await Promise.all([
+            Promise.all(
+              latest.embeddedAudio.map((track) => audioExists(validation.url, track.index)),
+            ),
+            Promise.all(
+              latest.embeddedSubtitles.map((track) => subtitleExists(validation.url, track.index)),
+            ),
+          ]);
+          if (audioCached.every(Boolean) && subtitlesCached.every(Boolean)) {
+            // Same movie seen before: announce the cached files right away.
+            for (const track of latest.embeddedAudio) {
+              io.to(latest.roomId).emit("audio:ready", {
+                trackIndex: track.index,
+                url: audioUrl(latest.roomId, track.index),
+              });
+            }
+            for (const track of latest.embeddedSubtitles) {
+              io.to(latest.roomId).emit("subtitle:ready", {
+                trackIndex: track.index,
+                url: subtitleUrl(latest.roomId, track.index),
+              });
+            }
+            return;
+          }
+          ensureTracks(validation.url, latest.embeddedAudio, latest.embeddedSubtitles);
         })
         .catch(() => undefined);
     });
@@ -615,18 +636,15 @@ export function registerSocketHandlers(
         return;
       }
       const roomId = room.roomId;
+      const videoUrl = room.videoUrl;
       void (async () => {
         const exists = kind === "audio" ? audioExists : subtitleExists;
         const urlFor = kind === "audio" ? audioUrl : subtitleUrl;
-        if (await exists(roomId, trackIndex)) {
+        if (await exists(videoUrl, trackIndex)) {
           respond(ack, { ok: true, status: "ready", url: urlFor(roomId, trackIndex) });
           return;
         }
-        const outcome = prepareRoomTracks(
-          room,
-          room.embeddedAudio.map((track) => track.index),
-          room.embeddedSubtitles.map((track) => track.index),
-        );
+        const outcome = ensureTracks(videoUrl, room.embeddedAudio, room.embeddedSubtitles);
         if (outcome === "busy") {
           respond(ack, { ok: false, error: "The server is extracting other tracks. Try again shortly." });
           return;
