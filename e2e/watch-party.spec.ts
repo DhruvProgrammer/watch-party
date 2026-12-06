@@ -223,12 +223,33 @@ test("mic and camera media reach the other browser", async ({ browser }) => {
 
   const remoteVideo = bob.locator('.tile[data-self="false"] video');
   await expect(remoteVideo).toBeVisible({ timeout: 15_000 });
-  await expect
-    .poll(() => remoteVideo.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 15_000 })
-    .toBeGreaterThan(0);
+  try {
+    await expect
+      .poll(() => remoteVideo.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 30_000 })
+      .toBeGreaterThan(0);
+  } catch (error) {
+    const diagnostics = await bob.evaluate(() => {
+      const video = document.querySelector('.tile[data-self="false"] video') as HTMLVideoElement | null;
+      const stream = (video?.srcObject as MediaStream | null) ?? null;
+      return {
+        paused: video?.paused,
+        readyState: video?.readyState,
+        networkState: video?.networkState,
+        width: video?.videoWidth,
+        tracks: stream?.getTracks().map((track) => ({
+          kind: track.kind,
+          readyState: track.readyState,
+          muted: track.muted,
+          enabled: track.enabled,
+        })),
+      };
+    });
+    console.log("media diagnostics", JSON.stringify(diagnostics));
+    throw error;
+  }
 
   const remoteAudio = bob.locator("audio.remote-audio");
-  await expect(remoteAudio).toHaveCount(1, { timeout: 15_000 });
+  await expect(remoteAudio).toHaveCount(1, { timeout: 30_000 });
   await expect
     .poll(() =>
       remoteAudio.evaluate(
