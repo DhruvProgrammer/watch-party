@@ -1,22 +1,39 @@
 import { spawn } from "node:child_process";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { EmbeddedAudio, EmbeddedSubtitle } from "../../shared/protocol.ts";
 
 const BASE_DIR = join(tmpdir(), "watch-party-subtitles");
 
-export function subtitleDir(roomId: string): string {
-  return join(BASE_DIR, roomId);
+/** Tracks are cached per movie URL (hashed), so a second room or reload is instant. */
+export function mediaKey(videoUrl: string): string {
+  return createHash("sha1").update(videoUrl).digest("hex").slice(0, 16);
 }
 
-export function subtitleFile(roomId: string, trackIndex: number): string {
-  return join(subtitleDir(roomId), `${trackIndex}.vtt`);
+export function trackDir(videoUrl: string): string {
+  return join(BASE_DIR, mediaKey(videoUrl));
+}
+
+export function subtitleFile(videoUrl: string, trackIndex: number): string {
+  return join(trackDir(videoUrl), `${trackIndex}.vtt`);
+}
+
+export function audioFile(videoUrl: string, trackIndex: number): string {
+  return join(trackDir(videoUrl), `audio-${trackIndex}.m4a`);
 }
 
 export function subtitleUrl(roomId: string, trackIndex: number): string {
   return `/api/subtitles/${roomId}/${trackIndex}.vtt`;
 }
+
+export function audioUrl(roomId: string, trackIndex: number): string {
+  return `/api/audio/${roomId}/${trackIndex}.m4a`;
+}
+
+/** Image-based subtitles cannot become WebVTT and would abort a multi-output pass. */
+const BITMAP_SUBTITLES = new Set(["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]);
 
 /** Parse ffprobe JSON into the subtitle tracks a user could pick. */
 export function parseSubtitleTracks(payload: unknown): EmbeddedSubtitle[] {
@@ -36,13 +53,28 @@ function parseTracks<T extends { index: number; language: string; title: string 
   const streams = (payload as { streams?: unknown }).streams;
   if (!Array.isArray(streams)) return [];
   const tracks: T[] = [];
+  let seen = 0;
   for (const stream of streams) {
     if (!stream || typeof stream !== "object") continue;
-    const entry = stream as { codec_type?: unknown; tags?: Record<string, unknown> };
+    const entry = stream as {
+      codec_type?: unknown;
+      codec_name?: unknown;
+      tags?: Record<string, unknown>;
+    };
     if (entry.codec_type !== kind) continue;
+    // `index` must stay the ffmpeg ordinal (-map 0:s:N), so count every stream
+    // of this kind, but only offer subtitles ffmpeg can turn into WebVTT.
+    const ordinal = seen++;
+    if (
+      kind === "subtitle" &&
+      typeof entry.codec_name === "string" &&
+      BITMAP_SUBTITLES.has(entry.codec_name)
+    ) {
+      continue;
+    }
     const language = typeof entry.tags?.language === "string" ? entry.tags.language.slice(0, 12) : "";
     const title = typeof entry.tags?.title === "string" ? entry.tags.title.slice(0, 80) : "";
-    tracks.push({ index: tracks.length, language, title } as T);
+    tracks.push({ index: ordinal, language, title } as T);
     if (tracks.length >= 8) break;
   }
   return tracks;
@@ -89,7 +121,7 @@ export async function probeMediaTracks(
       "-v",
       "error",
       "-show_entries",
-      "stream=codec_type:stream_tags=language,title",
+      "stream=codec_type,codec_name:stream_tags=language,title",
       "-of",
       "json",
       url,
@@ -100,121 +132,109 @@ export async function probeMediaTracks(
   return { audio: parseAudioTracks(parsed), subtitles: parseSubtitleTracks(parsed) };
 }
 
-export function audioFile(roomId: string, trackIndex: number): string {
-  return join(subtitleDir(roomId), `audio-${trackIndex}.m4a`);
-}
-
-export function audioUrl(roomId: string, trackIndex: number): string {
-  return `/api/audio/${roomId}/${trackIndex}.m4a`;
-}
-
-/** Extract one audio track to AAC. Audio is interleaved through the file, so this reads it all. */
-export async function extractAudio(
-  url: string,
-  trackIndex: number,
-  outFile: string,
-  timeoutMs = 0,
-): Promise<void> {
-  await mkdir(dirname(outFile), { recursive: true });
-  await run(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-i",
-      url,
-      "-map",
-      `0:a:${trackIndex}`,
-      "-c:a",
-      "aac",
-      "-ac",
-      "2",
-      "-b:a",
-      "160k",
-      "-movflags",
-      "+faststart",
-      outFile,
-    ],
-    timeoutMs,
-  );
-  const info = await stat(outFile);
-  if (info.size === 0) throw new Error("empty audio file");
-}
-
-export async function audioExists(roomId: string, trackIndex: number): Promise<boolean> {
+export async function subtitleExists(videoUrl: string, trackIndex: number): Promise<boolean> {
   try {
-    const info = await stat(audioFile(roomId, trackIndex));
+    const info = await stat(subtitleFile(videoUrl, trackIndex));
     return info.size > 0;
   } catch {
     return false;
   }
 }
 
-/**
- * Extract one subtitle track to WebVTT. This can read the whole remote file,
- * so the caller decides when to run it and caches the result.
- */
-export async function extractSubtitle(
-  url: string,
-  trackIndex: number,
-  outFile: string,
-  timeoutMs = 0,
-): Promise<void> {
-  await mkdir(dirname(outFile), { recursive: true });
-  await run(
-    "ffmpeg",
-    ["-hide_banner", "-loglevel", "error", "-y", "-i", url, "-map", `0:s:${trackIndex}`, "-c:s", "webvtt", outFile],
-    timeoutMs,
-  );
-  const info = await stat(outFile);
-  if (info.size === 0) throw new Error("empty subtitle file");
+export async function audioExists(videoUrl: string, trackIndex: number): Promise<boolean> {
+  try {
+    const info = await stat(audioFile(videoUrl, trackIndex));
+    return info.size > 0;
+  } catch {
+    return false;
+  }
 }
 
-export async function clearRoomSubtitles(roomId: string): Promise<void> {
-  await rm(subtitleDir(roomId), { recursive: true, force: true });
-}
+/** Input flags for reading a big file over a slow, flaky tunnel for tens of minutes. */
+const INPUT_FLAGS = [
+  "-protocol_whitelist",
+  "http,https,tcp,tls,crypto", // never let a playlist or redirect reach file:, etc.
+  "-reconnect",
+  "1",
+  "-reconnect_streamed",
+  "1",
+  "-reconnect_delay_max",
+  "10",
+  "-rw_timeout",
+  "30000000", // 30s without bytes fails instead of hanging forever
+];
 
 /**
- * Extract every listed audio and subtitle track in one ffmpeg pass.
- * The remote input is read once, so later language choices are instant.
+ * ONE pass over the remote file that writes every wanted audio and subtitle
+ * track. MKV interleaves all streams, so reading once costs the same whether
+ * we want one track or all of them. Outputs are written as .part and renamed
+ * only when the whole pass succeeded.
  */
 export async function extractMediaTracks(
   url: string,
-  roomId: string,
-  audioIndices: number[],
-  subtitleIndices: number[],
+  audio: EmbeddedAudio[],
+  subtitles: EmbeddedSubtitle[],
+  timeoutMs = 0,
 ): Promise<void> {
-  if (audioIndices.length === 0 && subtitleIndices.length === 0) return;
-  await mkdir(subtitleDir(roomId), { recursive: true });
-  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", url];
-  for (const index of audioIndices) {
+  const dir = trackDir(url);
+  await mkdir(dir, { recursive: true });
+  const outputs: Array<{ tmp: string; final: string }> = [];
+  const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...INPUT_FLAGS, "-i", url];
+
+  for (const track of audio) {
+    const final = audioFile(url, track.index);
+    outputs.push({ tmp: `${final}.part`, final });
     args.push(
       "-map",
-      `0:a:${index}`,
+      `0:a:${track.index}`,
       "-c:a",
       "aac",
       "-ac",
       "2",
       "-b:a",
       "160k",
+      "-f",
+      "mp4",
       "-movflags",
       "+faststart",
-      audioFile(roomId, index),
+      `${final}.part`,
     );
   }
-  for (const index of subtitleIndices) {
-    args.push("-map", `0:s:${index}`, "-c:s", "webvtt", subtitleFile(roomId, index));
+  for (const track of subtitles) {
+    const final = subtitleFile(url, track.index);
+    outputs.push({ tmp: `${final}.part`, final });
+    args.push("-map", `0:s:${track.index}`, "-c:s", "webvtt", "-f", "webvtt", `${final}.part`);
   }
-  await run("ffmpeg", args, 0);
+  if (outputs.length === 0) return;
+
+  try {
+    await run("ffmpeg", args, timeoutMs);
+    for (const { tmp, final } of outputs) {
+      const info = await stat(tmp);
+      if (info.size === 0) throw new Error(`empty output ${final}`);
+    }
+    for (const { tmp, final } of outputs) await rename(tmp, final);
+  } catch (error) {
+    for (const { tmp } of outputs) await rm(tmp, { force: true });
+    throw error;
+  }
 }
 
-export async function subtitleExists(roomId: string, trackIndex: number): Promise<boolean> {
+/** Drop cached tracks nobody has touched for a while (called from the room sweeper). */
+export async function sweepTrackCache(maxAgeMs: number, nowMs = Date.now()): Promise<void> {
+  let entries: string[];
   try {
-    const info = await stat(subtitleFile(roomId, trackIndex));
-    return info.size > 0;
+    entries = await readdir(BASE_DIR);
   } catch {
-    return false;
+    return;
+  }
+  for (const name of entries) {
+    const dir = join(BASE_DIR, name);
+    try {
+      const info = await stat(dir);
+      if (nowMs - info.mtimeMs > maxAgeMs) await rm(dir, { recursive: true, force: true });
+    } catch {
+      // raced with another cleanup
+    }
   }
 }
