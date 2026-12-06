@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbeddedAudio, EmbeddedSubtitle } from "../../../shared/protocol.ts";
+import { mediaTrackLabel } from "../../../shared/text.ts";
 import type { MediaController } from "../hooks/useMedia.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { Icon } from "./Icon.tsx";
@@ -173,7 +174,7 @@ export function SettingsSheet({
                 {embeddedSubtitles.map((track) => {
                   const ready = subtitleReady[track.index];
                   const isPending = pending.includes(track.index);
-                  const label = track.title || track.language || `Track ${track.index + 1}`;
+                  const label = mediaTrackLabel(track, "subtitle");
                   return (
                     <div className="subtitle-row" key={track.index}>
                       <span className="subtitle-name">{label}</span>
@@ -238,7 +239,7 @@ export function SettingsSheet({
               <h3>Audio language</h3>
               <div className="subtitle-list">
                 {embeddedAudio.map((track) => {
-                  const label = track.title || track.language || `Track ${track.index + 1}`;
+                  const label = mediaTrackLabel(track, "audio");
                   const selected = Boolean(
                     track.language &&
                       audioLanguage &&
