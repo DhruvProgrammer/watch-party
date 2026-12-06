@@ -208,58 +208,68 @@ test("chat markup stays inert text", async ({ browser }) => {
   await second.close();
 });
 
-test("mic and camera media reach the other browser", async ({ browser }) => {
-  const first = await browser.newContext();
-  const second = await browser.newContext();
-  const alice = await first.newPage();
-  const bob = await second.newPage();
-  const roomId = await createRoom(alice, "Alice");
-  await enterRoom(bob, roomId, "Bob");
-
-  for (const page of [alice, bob]) {
-    await page.getByRole("button", { name: "Mic off" }).click();
-    await page.getByRole("button", { name: "Camera off" }).click();
-  }
-
-  const remoteVideo = bob.locator('.tile[data-self="false"] video');
-  await expect(remoteVideo).toBeVisible({ timeout: 15_000 });
+test("mic and camera media reach the other browser", async ({ playwright }) => {
+  // Own browser process: the shared headless browser accumulates media state
+  // across tests and intermittently breaks WebRTC in combination.
+  const browser = await playwright.chromium.launch({
+    args: [
+      "--autoplay-policy=no-user-gesture-required",
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
+    ],
+  });
   try {
+    const first = await browser.newContext();
+    const second = await browser.newContext();
+    const alice = await first.newPage();
+    const bob = await second.newPage();
+    const roomId = await createRoom(alice, "Alice");
+    await enterRoom(bob, roomId, "Bob");
+
+    for (const page of [alice, bob]) {
+      await page.getByRole("button", { name: "Mic off" }).click();
+      await page.getByRole("button", { name: "Camera off" }).click();
+    }
+
+    const remoteVideo = bob.locator('.tile[data-self="false"] video');
+    await expect(remoteVideo).toBeVisible({ timeout: 15_000 });
+    try {
+      await expect
+        .poll(() => remoteVideo.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 30_000 })
+        .toBeGreaterThan(0);
+    } catch (error) {
+      const diagnostics = await bob.evaluate(() => {
+        const video = document.querySelector('.tile[data-self="false"] video') as HTMLVideoElement | null;
+        const stream = (video?.srcObject as MediaStream | null) ?? null;
+        return {
+          paused: video?.paused,
+          readyState: video?.readyState,
+          networkState: video?.networkState,
+          width: video?.videoWidth,
+          tracks: stream?.getTracks().map((track) => ({
+            kind: track.kind,
+            readyState: track.readyState,
+            muted: track.muted,
+            enabled: track.enabled,
+          })),
+        };
+      });
+      console.log("media diagnostics", JSON.stringify(diagnostics));
+      throw error;
+    }
+
+    const remoteAudio = bob.locator("audio.remote-audio");
+    await expect(remoteAudio).toHaveCount(1, { timeout: 30_000 });
     await expect
-      .poll(() => remoteVideo.evaluate((element: HTMLVideoElement) => element.videoWidth), { timeout: 30_000 })
+      .poll(() =>
+        remoteAudio.evaluate(
+          (element: HTMLAudioElement) => (element.srcObject as MediaStream | null)?.getAudioTracks().length ?? 0,
+        ),
+      )
       .toBeGreaterThan(0);
-  } catch (error) {
-    const diagnostics = await bob.evaluate(() => {
-      const video = document.querySelector('.tile[data-self="false"] video') as HTMLVideoElement | null;
-      const stream = (video?.srcObject as MediaStream | null) ?? null;
-      return {
-        paused: video?.paused,
-        readyState: video?.readyState,
-        networkState: video?.networkState,
-        width: video?.videoWidth,
-        tracks: stream?.getTracks().map((track) => ({
-          kind: track.kind,
-          readyState: track.readyState,
-          muted: track.muted,
-          enabled: track.enabled,
-        })),
-      };
-    });
-    console.log("media diagnostics", JSON.stringify(diagnostics));
-    throw error;
+  } finally {
+    await browser.close();
   }
-
-  const remoteAudio = bob.locator("audio.remote-audio");
-  await expect(remoteAudio).toHaveCount(1, { timeout: 30_000 });
-  await expect
-    .poll(() =>
-      remoteAudio.evaluate(
-        (element: HTMLAudioElement) => (element.srcObject as MediaStream | null)?.getAudioTracks().length ?? 0,
-      ),
-    )
-    .toBeGreaterThan(0);
-
-  await first.close();
-  await second.close();
 });
 
 test("local subtitles load for one user and are not synced", async ({ browser }) => {
