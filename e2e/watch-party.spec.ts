@@ -227,6 +227,36 @@ test("mic and camera media reach the other browser", async ({ browser }) => {
   await second.close();
 });
 
+test("local subtitles load for one user and are not synced", async ({ browser }) => {
+  const first = await browser.newContext();
+  const second = await browser.newContext();
+  const alice = await first.newPage();
+  const bob = await second.newPage();
+  const roomId = await createRoom(alice, "Alice");
+  await enterRoom(bob, roomId, "Bob");
+  await loadVideo(alice);
+  await expect(bob.locator("video.player-video")).toBeVisible();
+
+  const srt = "1\n00:00:01,000 --> 00:00:05,000\nHello subtitle\n";
+  await alice
+    .locator('input[type="file"][accept*=".srt"]')
+    .first()
+    .setInputFiles({ name: "subs.srt", mimeType: "application/x-subrip", buffer: Buffer.from(srt) });
+
+  const video = alice.locator("video.player-video");
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.textTracks.length)).toBeGreaterThan(0);
+  await expect
+    .poll(() => video.evaluate((element: HTMLVideoElement) => element.textTracks[0]?.cues?.length ?? 0))
+    .toBeGreaterThan(0);
+  expect(await video.evaluate((element: HTMLVideoElement) => element.textTracks[0]?.mode)).toBe("showing");
+  expect(
+    await bob.locator("video.player-video").evaluate((element: HTMLVideoElement) => element.textTracks.length),
+  ).toBe(0);
+
+  await first.close();
+  await second.close();
+});
+
 test("rejects a javascript: link and keeps the room usable", async ({ page }) => {
   await createRoom(page, "Sec");
   await page.getByLabel("Direct video link").fill("javascript:alert(1)");

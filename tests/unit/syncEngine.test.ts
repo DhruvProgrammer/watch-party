@@ -10,6 +10,7 @@ import {
   markVideoLoaded,
   publicState,
   removeMember,
+  selectAudioLanguage,
   setVideo,
   skipBuffering,
   startBuffering,
@@ -284,6 +285,16 @@ describe("sync engine", () => {
     room = removeMember(room, "bob", now);
     room = removeMember(room, "carol", now);
     expect(room.pendingResume).toBe(false);
+  });
+
+  it("syncs the chosen audio language", () => {
+    const before = room.version;
+    room = selectAudioLanguage(room, "hin", now);
+    expect(room.audioLanguage).toBe("hin");
+    expect(room.version).toBe(before + 1);
+    expect(publicState(room, now).audioLanguage).toBe("hin");
+    const same = selectAudioLanguage(room, "hin", now);
+    expect(same.version).toBe(room.version);
   });
 
   it("exposes buffering names and resume countdown in the public state", () => {

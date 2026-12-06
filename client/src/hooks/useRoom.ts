@@ -36,6 +36,7 @@ export interface RoomController {
   sendChat: (text: string) => Promise<{ ok: boolean; error?: string }>;
   setMediaState: (micOn: boolean, camOn: boolean) => void;
   sendSignal: (to: string, kind: SignalKind, payload: unknown) => void;
+  selectAudioLanguage: (language: string) => void;
   onSignal: (handler: SignalHandler) => () => void;
   leave: () => void;
   dismissNotice: (id: string) => void;
@@ -257,6 +258,9 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
   const sendSignal = useCallback((to: string, kind: SignalKind, payload: unknown): void => {
     socketRef.current?.emit("signal", { to, kind, payload });
   }, []);
+  const selectAudioLanguage = useCallback((language: string): void => {
+    socketRef.current?.emit("audio:select", { language });
+  }, []);
   const onSignal = useCallback((handler: SignalHandler): (() => void) => {
     signalHandlersRef.current.add(handler);
     return () => signalHandlersRef.current.delete(handler);
@@ -287,6 +291,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     sendChat,
     setMediaState,
     sendSignal,
+    selectAudioLanguage,
     onSignal,
     leave,
     dismissNotice,

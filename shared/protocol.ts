@@ -45,6 +45,8 @@ export interface RoomState {
   /** Scheduled resume time (server ms) or null. */
   resumeAt: number | null;
   barrier: SeekBarrier | null;
+  /** Language code chosen in the room, applied by browsers that expose audio tracks. */
+  audioLanguage: string | null;
   /** The room will resume once buffering and the seek barrier clear. */
   pendingResume: boolean;
   updatedAt: number;
@@ -138,6 +140,7 @@ export interface ClientToServerEvents {
   "barrier:ready": (payload: { barrierId: number }) => void;
   "chat:send": (payload: { text: string }, ack?: (result: { ok: boolean; error?: string }) => void) => void;
   "media:state": (payload: MediaState) => void;
+  "audio:select": (payload: { language: string }) => void;
   signal: (payload: { to: string; kind: SignalKind; payload: unknown }) => void;
   "clock:ping": (t0: number) => void;
 }

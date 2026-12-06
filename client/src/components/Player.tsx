@@ -2,8 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ControlAck, RoomState } from "../../../shared/protocol.ts";
 import { clampSeek, driftDecision, expectedPosition } from "../../../shared/syncMath.ts";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.ts";
+import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { formatTime } from "../lib/format.ts";
 import { Icon } from "./Icon.tsx";
+
+interface AudioTrackLike {
+  id: string;
+  label: string;
+  language: string;
+  enabled: boolean;
+}
+
+interface AudioTrackListLike {
+  length: number;
+  [index: number]: AudioTrackLike;
+}
+
+/** Safari exposes multiple audio tracks on the media element; Chrome and Firefox do not. */
+function audioTrackList(video: HTMLVideoElement | null): AudioTrackListLike | null {
+  if (!video) return null;
+  const list = (video as HTMLVideoElement & { audioTracks?: AudioTrackListLike }).audioTracks;
+  return list && list.length > 0 ? list : null;
+}
 
 interface PlayerProps {
   room: RoomState;
@@ -19,6 +39,8 @@ interface PlayerProps {
   onToggleCam: () => void;
   /** False while the socket is reconnecting or gone: pause instead of drifting alone. */
   active: boolean;
+  subtitles: SubtitleController;
+  selectAudioLanguage: (language: string) => void;
 }
 
 function isIOS(): boolean {
@@ -54,6 +76,8 @@ export function Player({
   onToggleMic,
   onToggleCam,
   active,
+  subtitles,
+  selectAudioLanguage,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -75,6 +99,9 @@ export function Player({
   const [pendingSeek, setPendingSeek] = useState<number | null>(null);
   const [showControls, setShowControls] = useState(true);
   const [mediaReady, setMediaReady] = useState(false);
+  const [audioTracks, setAudioTracks] = useState<AudioTrackLike[]>([]);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
 
   const reportedBufferRef = useRef(false);
   const lastBarrierRef = useRef<number | null>(null);
@@ -95,6 +122,63 @@ export function Player({
       resumeTimerRef.current = null;
     }
   }, [active]);
+
+  // Apply the room's audio language where the browser exposes audio tracks.
+  useEffect(() => {
+    const list = audioTrackList(videoRef.current);
+    if (!list || !room.audioLanguage) return;
+    const wanted = room.audioLanguage.toLowerCase();
+    for (let index = 0; index < list.length; index += 1) {
+      const track = list[index]!;
+      const matches =
+        track.language?.toLowerCase() === wanted || track.label?.toLowerCase() === wanted;
+      track.enabled = matches;
+    }
+  }, [room.audioLanguage, audioTracks]);
+
+  // Local subtitle rendering: never synced to the room.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    let trackElement = video.querySelector<HTMLTrackElement>("track[data-local-subtitles]");
+    if (!subtitles.track || !subtitles.enabled) {
+      trackElement?.remove();
+      return;
+    }
+    if (!trackElement) {
+      trackElement = document.createElement("track");
+      trackElement.dataset.localSubtitles = "1";
+      trackElement.kind = "subtitles";
+      trackElement.label = subtitles.track.name;
+      trackElement.srclang = "en";
+      video.appendChild(trackElement);
+    }
+    trackElement.src = subtitles.track.url;
+    trackElement.default = true;
+    const show = (): void => {
+      if (trackElement?.track) trackElement.track.mode = "showing";
+    };
+    trackElement.addEventListener("load", show);
+    show();
+    return () => {
+      trackElement?.removeEventListener("load", show);
+    };
+  }, [subtitles.track, subtitles.enabled]);
+
+  const chooseLanguage = (track: AudioTrackLike): void => {
+    const language = track.language || track.label;
+    if (!language) return;
+    selectAudioLanguage(language);
+    const list = audioTrackList(videoRef.current);
+    if (list) {
+      for (let index = 0; index < list.length; index += 1) {
+        const entry = list[index]!;
+        entry.enabled = entry.id === track.id;
+      }
+    }
+    setAudioTracks((previous) => previous.map((entry) => ({ ...entry, enabled: entry.id === track.id })));
+    setAudioMenuOpen(false);
+  };
 
   const attemptPlay = useCallback(async (): Promise<void> => {
     if (!activeRef.current) return;
@@ -359,6 +443,20 @@ export function Player({
             setDuration(Number.isFinite(video.duration) ? video.duration : 0);
             setMediaReady(true);
             reportVideoLoaded(Number.isFinite(video.duration) ? video.duration : null);
+            const list = audioTrackList(video);
+            if (list) {
+              const tracks: AudioTrackLike[] = [];
+              for (let index = 0; index < list.length; index += 1) {
+                const track = list[index]!;
+                tracks.push({
+                  id: track.id,
+                  label: track.label,
+                  language: track.language,
+                  enabled: track.enabled,
+                });
+              }
+              setAudioTracks(tracks);
+            }
           }}
           onTimeUpdate={() => {
             const video = videoRef.current;
@@ -550,6 +648,67 @@ export function Player({
             />
           ) : null}
         </div>
+
+        <input
+          ref={subtitleInputRef}
+          type="file"
+          accept=".vtt,.srt,text/vtt,application/x-subrip"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void subtitles.loadFile(file);
+            event.target.value = "";
+          }}
+        />
+        <button
+          className={`icon-btn cc${subtitles.enabled ? " is-active" : ""}`}
+          type="button"
+          aria-pressed={subtitles.enabled}
+          aria-label={
+            subtitles.track
+              ? subtitles.enabled
+                ? "Turn subtitles off"
+                : "Turn subtitles on"
+              : "Load subtitles"
+          }
+          onClick={() => {
+            if (subtitles.track) subtitles.setEnabled(!subtitles.enabled);
+            else subtitleInputRef.current?.click();
+          }}
+        >
+          <span aria-hidden="true">CC</span>
+        </button>
+
+        {audioTracks.length > 1 ? (
+          <div className="player-menu">
+            <button
+              className="icon-btn"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={audioMenuOpen}
+              aria-label="Audio language"
+              onClick={() => setAudioMenuOpen((value) => !value)}
+            >
+              <Icon name="language" />
+            </button>
+            {audioMenuOpen ? (
+              <div className="track-menu" role="menu" aria-label="Audio language">
+                {audioTracks.map((track) => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={track.enabled}
+                    className={track.enabled ? "is-active" : undefined}
+                    onClick={() => chooseLanguage(track)}
+                  >
+                    {track.label || track.language || "Audio track"}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <button className="icon-btn" type="button" onClick={toggleFullscreen} aria-label="Toggle fullscreen">
           <Icon name="fullscreen" />

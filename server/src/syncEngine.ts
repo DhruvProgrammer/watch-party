@@ -44,6 +44,7 @@ export interface RoomCore {
   /** memberId -> server timestamp when buffering started. */
   buffering: Record<string, number>;
   barrier: Barrier | null;
+  audioLanguage: string | null;
   duration: number | null;
   members: Record<string, Member>;
   chat: ChatMessage[];
@@ -77,6 +78,7 @@ export function createRoom(roomId: string, epoch: string, now: number): RoomCore
     pausedBy: null,
     buffering: { ...EMPTY },
     barrier: null,
+    audioLanguage: null,
     duration: null,
     members: { ...EMPTY },
     chat: [],
@@ -432,6 +434,12 @@ export function updateMedia(
   };
 }
 
+/** The chosen audio language is room-wide, but only browsers exposing audio tracks can apply it. */
+export function selectAudioLanguage(room: RoomCore, language: string, now: number): RoomCore {
+  if (room.audioLanguage === language) return room;
+  return bump(room, { audioLanguage: language }, now);
+}
+
 export function addChat(room: RoomCore, message: ChatMessage, cap: number): RoomCore {
   const chat = [...room.chat, message];
   if (chat.length > cap) chat.splice(0, chat.length - cap);
@@ -477,6 +485,7 @@ export function publicState(room: RoomCore, now: number): RoomState {
           startedAt: room.barrier.startedAt,
         }
       : null,
+    audioLanguage: room.audioLanguage,
     pendingResume: room.pendingResume,
     updatedAt: room.updatedAt,
   };

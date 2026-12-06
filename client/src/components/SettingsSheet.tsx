@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { MediaController } from "../hooks/useMedia.ts";
+import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { Icon } from "./Icon.tsx";
 
 interface SettingsSheetProps {
   open: boolean;
   onClose: () => void;
   media: MediaController;
+  subtitles: SubtitleController;
   inviteLink: string;
   copied: boolean;
   onCopyInvite: () => void;
@@ -24,6 +26,7 @@ export function SettingsSheet({
   open,
   onClose,
   media,
+  subtitles,
   inviteLink,
   copied,
   onCopyInvite,
@@ -113,6 +116,50 @@ export function SettingsSheet({
                 ))}
               </select>
             </label>
+          </section>
+
+          <section className="sheet-section">
+            <h3>Subtitles</h3>
+            <label className="field">
+              <span className="field-label">Subtitle file (.vtt or .srt)</span>
+              <input
+                className="input"
+                type="file"
+                accept=".vtt,.srt,text/vtt,application/x-subrip"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void subtitles.loadFile(file);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+            {subtitles.track ? (
+              <>
+                <label className="switch-row">
+                  <input
+                    type="checkbox"
+                    checked={subtitles.enabled}
+                    onChange={(event) => subtitles.setEnabled(event.target.checked)}
+                  />
+                  <span>
+                    <strong>{subtitles.track.name}</strong>
+                    <span className="muted">Only you see these. Subtitles are never synced.</span>
+                  </span>
+                </label>
+                <button className="btn btn-ghost btn-small" type="button" onClick={subtitles.clear}>
+                  Remove subtitles
+                </button>
+              </>
+            ) : (
+              <p className="sheet-note">
+                Everyone can load their own subtitle file. It is not synced to the room.
+              </p>
+            )}
+            {subtitles.error ? (
+              <p className="form-error" role="alert">
+                {subtitles.error}
+              </p>
+            ) : null}
           </section>
 
           <section className="sheet-section">

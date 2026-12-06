@@ -372,6 +372,16 @@ describe("chat, media and signaling", () => {
     expect(results.some((r) => r.ok)).toBe(true);
   });
 
+  it("syncs the audio language choice to the room and late joiners", async () => {
+    const { alice, bob, roomId } = await makeRoom();
+    const selected = waitForState(bob, (state) => state.audioLanguage === "hin");
+    alice.emit("audio:select", { language: "hin" });
+    const [state] = await selected;
+    expect(state.audioLanguage).toBe("hin");
+    const late = await joinRoom(await connectClient(), roomId, "Late");
+    expect(late.state?.audioLanguage).toBe("hin");
+  });
+
   it("broadcasts mic and camera badges", async () => {
     const { alice, bob } = await makeRoom();
     const update = waitForMembers(bob, (members) => members.some((m) => m.micOn));

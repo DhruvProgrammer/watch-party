@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTime, parseRoomInput } from "../../shared/text.ts";
+import { formatTime, parseRoomInput, srtToVtt } from "../../shared/text.ts";
 
 describe("formatTime", () => {
   it("formats short and long media", () => {
@@ -28,5 +28,26 @@ describe("parseRoomInput", () => {
     expect(parseRoomInput("short")).toBeNull();
     expect(parseRoomInput("<script>alert(1)</script>")).toBeNull();
     expect(parseRoomInput("https://example.com/r/../../etc/passwd")).toBeNull();
+  });
+});
+
+describe("srtToVtt", () => {
+  it("drops cue numbers and converts timestamp commas", () => {
+    const srt = "1\r\n00:00:01,000 --> 00:00:03,500\r\nHello\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\nWorld\r\n";
+    const vtt = srtToVtt(srt);
+    expect(vtt.startsWith("WEBVTT")).toBe(true);
+    expect(vtt).toContain("00:00:01.000 --> 00:00:03.500");
+    expect(vtt).toContain("Hello");
+    expect(vtt).not.toMatch(/\r/);
+  });
+
+  it("keeps numeric cue text", () => {
+    const vtt = srtToVtt("1\n00:00:01,000 --> 00:00:02,000\n42\n");
+    expect(vtt).toContain("42");
+  });
+
+  it("passes through an existing WebVTT file", () => {
+    const input = "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n";
+    expect(srtToVtt(input)).toBe(input);
   });
 });

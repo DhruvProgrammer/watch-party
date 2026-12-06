@@ -21,7 +21,8 @@ export type IconName =
   | "warning"
   | "check"
   | "arrow-left"
-  | "headphones";
+  | "headphones"
+  | "language";
 
 const ICONS: Record<IconName, ReactNode> = {
   play: <path d="M8 5.14v13.72L19 12z" fill="currentColor" stroke="none" />,
@@ -116,6 +117,12 @@ const ICONS: Record<IconName, ReactNode> = {
   "arrow-left": <path d="M20 12H4m6-6-6 6 6 6" />,
   headphones: (
     <path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H5a1 1 0 0 1-1-1v-5zm16 0h-3v6h2a1 1 0 0 0 1-1v-5z" />
+  ),
+  language: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+    </>
   ),
 };
 

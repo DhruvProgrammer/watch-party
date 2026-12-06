@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { useMedia } from "../hooks/useMedia.ts";
 import { usePeerMesh } from "../hooks/usePeerMesh.ts";
 import { useRoom, type ConnectionStatus } from "../hooks/useRoom.ts";
+import { useSubtitles } from "../hooks/useSubtitles.ts";
 import { useWakeLock } from "../hooks/useWakeLock.ts";
 import { roomLink } from "../lib/format.ts";
 import { getName, setName as persistName } from "../lib/storage.ts";
@@ -60,12 +61,14 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
     sendChat,
     setMediaState,
     sendSignal,
+    selectAudioLanguage,
     onSignal,
     leave,
     dismissNotice,
   } = useRoom(roomId, name, Boolean(name));
 
   const media = useMedia();
+  const subtitles = useSubtitles();
   const { remoteStreams, peerStates } = usePeerMesh({
     selfId,
     memberIds: members.map((member) => member.id),
@@ -231,6 +234,8 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               onToggleMic={() => void media.toggleMic()}
               onToggleCam={() => void media.toggleCam()}
               active={connection === "online"}
+              subtitles={subtitles}
+              selectAudioLanguage={selectAudioLanguage}
             />
           ) : (
             <div className="stage-empty">
@@ -386,6 +391,7 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         media={media}
+        subtitles={subtitles}
         inviteLink={roomLink(roomId)}
         copied={copied}
         onCopyInvite={() => void copyInvite()}

@@ -28,3 +28,24 @@ export function parseRoomInput(raw: string): string | null {
   candidate = candidate.replace(/\/+$/, "");
   return /^[A-Za-z0-9_-]{8,32}$/.test(candidate) ? candidate : null;
 }
+
+/** Convert SubRip (.srt) to WebVTT so the browser can render it. */
+export function srtToVtt(input: string): string {
+  const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (/^\s*WEBVTT/.test(text)) return text;
+  const blocks = text
+    .split(/\n{2,}/)
+    .map((block) => {
+      const lines = block.split("\n");
+      // Drop the cue index line (a bare number right before the timestamp).
+      if (lines.length > 1 && /^\d+$/.test(lines[0]!.trim()) && lines[1]!.includes("-->")) {
+        lines.shift();
+      }
+      return lines
+        .join("\n")
+        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
+        .trim();
+    })
+    .filter((block) => block.length > 0);
+  return `WEBVTT\n\n${blocks.join("\n\n")}\n`;
+}

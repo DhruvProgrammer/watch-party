@@ -27,6 +27,7 @@ import {
   setVideo,
   skipBuffering,
   startBuffering,
+  selectAudioLanguage,
   updateMedia,
   type Member,
   type RoomCore,
@@ -497,6 +498,20 @@ export function registerSocketHandlers(
       const next = updateMedia(room, member.id, payload.micOn, payload.camOn);
       rooms.set(next);
       pushMembers(next);
+    });
+
+    socket.on("audio:select", (payload) => {
+      const room = roomOf(socket);
+      const member = memberOf(socket);
+      if (!room || !member) return;
+      if (!buckets.get(socket)!.misc.tryRemove() || !ipMiscLimiter.allow(addressOf(socket))) return;
+      if (!isPlainObject(payload) || typeof payload.language !== "string") return;
+      const language = payload.language.trim().slice(0, 16);
+      if (!/^[A-Za-z0-9_-]+$/.test(language)) return;
+      const next = selectAudioLanguage(room, language, now());
+      if (next.version === room.version) return;
+      commit(next);
+      notice(next.roomId, `${member.name} switched the audio language`, "info");
     });
 
     socket.on("signal", (payload) => {
