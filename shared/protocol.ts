@@ -182,6 +182,7 @@ export interface ServerToClientEvents {
   "clock:pong": (t0: number, serverTime: number) => void;
   "subtitle:ready": (payload: { trackIndex: number; url?: string; error?: string }) => void;
   "audio:ready": (payload: { trackIndex: number; url?: string; error?: string }) => void;
+  "tracks:progress": (payload: { percent: number; etaSec: number | null; stalled?: boolean }) => void;
   signal: (message: SignalMessage) => void;
 }
 
