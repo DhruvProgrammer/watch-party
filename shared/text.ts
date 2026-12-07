@@ -249,6 +249,11 @@ export function parseOffsetInput(raw: string): number | null {
   return Math.max(-86_400, Math.min(86_400, Math.round(sign * seconds * 10) / 10));
 }
 
+/** ETA is hidden until there is enough signal: 15 seconds or 3 percent. */
+export function shouldShowEta(percent: number, elapsedSec: number): boolean {
+  return percent >= 3 || elapsedSec >= 15;
+}
+
 /** Convert SubRip (.srt) to WebVTT so the browser can render it. */
 export function srtToVtt(input: string): string {
   const text = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
