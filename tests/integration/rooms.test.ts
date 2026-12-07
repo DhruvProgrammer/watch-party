@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { io as connect, type Socket as ClientSocket } from "socket.io-client";
 import { createWatchApp, type WatchApp } from "../../server/src/app.ts";
 import type { AppConfig } from "../../server/src/config.ts";
@@ -30,6 +32,7 @@ function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxMembersPerRoom: 6,
     trustProxy: false,
     allowPrivateMedia: false,
+    prepareTracksOnLoad: false,
     clientDist: null,
     production: false,
     ...overrides,
@@ -370,6 +373,58 @@ describe("chat, media and signaling", () => {
     const results = await Promise.all(Array.from({ length: 8 }, (_, i) => sendChat(alice, `msg ${i}`)));
     expect(results.some((r) => !r.ok)).toBe(true);
     expect(results.some((r) => r.ok)).toBe(true);
+  });
+
+  it("streams extraction progress and clears it when tracks are ready", async () => {
+    await boot({ allowPrivateMedia: true });
+    const file = readFileSync(new URL("../../e2e/fixtures/sample-multi.webm", import.meta.url));
+    const fixture: Server = createServer((req, res) => {
+      const range = req.headers.range;
+      if (range) {
+        const match = /bytes=(\d*)-(\d*)/.exec(range);
+        const start = match?.[1] ? Number(match[1]) : 0;
+        const end = match?.[2] ? Number(match[2]) : file.length - 1;
+        res.writeHead(206, {
+          "Content-Type": "video/webm",
+          "Content-Range": `bytes ${start}-${end}/${file.length}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": end - start + 1,
+        });
+        res.end(file.subarray(start, end + 1));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "video/webm",
+        "Accept-Ranges": "bytes",
+        "Content-Length": file.length,
+      });
+      res.end(file);
+    });
+    await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = fixture.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const socket = await connectClient();
+      const created = await createRoom(socket, "Alice");
+      const loaded = await setVideo(socket, `http://127.0.0.1:${port}/sample-multi.webm`, 0);
+      expect(loaded.ok).toBe(true);
+      await waitForState(socket, (state) => state.embeddedAudio.length > 1);
+
+      const progress: Array<{ percent: number; etaSec: number | null; stalled?: boolean }> = [];
+      socket.on("tracks:progress", (payload) => progress.push(payload));
+      const ready = new Promise<void>((resolve) => socket.once("audio:ready", () => resolve()));
+      const ack = await new Promise<{ ok: boolean; status?: string }>((resolve) =>
+        socket.emit("audio:extract", { trackIndex: 0 }, resolve),
+      );
+      expect(ack.ok).toBe(true);
+      await ready;
+
+      expect(progress.length).toBeGreaterThan(0);
+      expect(progress.some((entry) => entry.percent > 0 && entry.percent < 100)).toBe(true);
+      expect(progress[progress.length - 1]?.percent).toBe(100);
+    } finally {
+      await new Promise<void>((resolve) => fixture.close(() => resolve()));
+    }
   });
 
   it("syncs the audio language choice to the room and late joiners", async () => {
