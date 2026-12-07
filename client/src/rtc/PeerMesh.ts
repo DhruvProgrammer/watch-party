@@ -123,6 +123,9 @@ export class PeerMesh {
 
     pc.onconnectionstatechange = () => {
       this.options.onPeerState?.(peerId, pc.connectionState);
+      // Under load, replaceTrack can land before negotiation finishes and the
+      // sender never starts. Re-applying once connected kicks the RTP flowing.
+      if (pc.connectionState === "connected") this.applyTracks();
     };
 
     this.peers.set(peerId, entry);
