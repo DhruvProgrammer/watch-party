@@ -23,6 +23,7 @@ import {
   probeMediaTracks,
   subtitleExists,
   subtitleUrl,
+  type ExtractionProgress,
 } from "./subtitles.ts";
 import {
   addChat,
@@ -121,23 +122,62 @@ export function registerSocketHandlers(
   const extractionJobs = new Map<string, Promise<void>>();
   const MAX_EXTRACTION_JOBS = 2;
 
+  /** Latest progress per movie URL, so late joiners and open menus can render it. */
+  const progressByUrl = new Map<
+    string,
+    { percent: number; etaSec: number | null; at: number; stalled: boolean }
+  >();
+  /** Duration from the header probe, used to turn ffmpeg progress into a percent. */
+  const durations = new Map<string, number>();
+
+  const emitProgress = (
+    videoUrl: string,
+    payload: { percent: number; etaSec: number | null; stalled?: boolean },
+  ): void => {
+    for (const target of rooms.all()) {
+      if (target.videoUrl !== videoUrl) continue;
+      io.to(target.roomId).emit("tracks:progress", payload);
+    }
+  };
+
   /** Start (or join) the one-pass extraction for a movie, then tell every room on it. */
   const ensureTracks = (
     videoUrl: string,
     audio: EmbeddedAudio[],
     subtitles: EmbeddedSubtitle[],
+    durationSec: number | null,
   ): "started" | "running" | "busy" => {
     if (extractionJobs.has(videoUrl)) return "running";
     if (extractionJobs.size >= MAX_EXTRACTION_JOBS) return "busy";
     const job = (async () => {
       let failed = false;
+      const onProgress = (progress: ExtractionProgress): void => {
+        if (!rooms.all().some((room) => room.videoUrl === videoUrl)) return;
+        progressByUrl.set(videoUrl, { ...progress, at: Date.now(), stalled: false });
+        emitProgress(videoUrl, progress);
+      };
+      const stallTimer = setInterval(() => {
+        const stored = progressByUrl.get(videoUrl);
+        if (!stored || stored.stalled) return;
+        if (Date.now() - stored.at < 20_000) return;
+        stored.stalled = true;
+        emitProgress(videoUrl, {
+          percent: stored.percent,
+          etaSec: stored.etaSec,
+          stalled: true,
+        });
+      }, 5_000);
       try {
-        await extractMediaTracks(videoUrl, audio, subtitles);
+        await extractMediaTracks(videoUrl, audio, subtitles, { durationSec, onProgress });
       } catch {
         failed = true;
       } finally {
+        clearInterval(stallTimer);
         extractionJobs.delete(videoUrl);
       }
+      // 100 is only real once the pass succeeded and the files were renamed.
+      if (!failed) emitProgress(videoUrl, { percent: 100, etaSec: 0 });
+      progressByUrl.delete(videoUrl);
       // Every room currently on this movie gets every track, not just the one that asked.
       for (const target of rooms.all()) {
         if (target.videoUrl !== videoUrl) continue;
@@ -289,6 +329,14 @@ export function registerSocketHandlers(
     });
     pushState(next);
     pushMembers(next);
+    const storedProgress = next.videoUrl ? progressByUrl.get(next.videoUrl) : undefined;
+    if (storedProgress) {
+      socket.emit("tracks:progress", {
+        percent: storedProgress.percent,
+        etaSec: storedProgress.etaSec,
+        stalled: storedProgress.stalled || undefined,
+      });
+    }
     notice(next.roomId, `${name} joined`, "info");
   };
 
@@ -389,6 +437,7 @@ export function registerSocketHandlers(
         respond(ack, { ok: false, code: "BAD_ACTION", error: validation.error });
         return;
       }
+      const previousVideoUrl = room.videoUrl;
       const result = setVideo(room, validation.url, member.name, payload.version, now());
       if (!result.ok) {
         respond(ack, {
@@ -401,6 +450,10 @@ export function registerSocketHandlers(
         return;
       }
       commit(result.room);
+      if (previousVideoUrl) {
+        progressByUrl.delete(previousVideoUrl);
+        durations.delete(previousVideoUrl);
+      }
       notice(room.roomId, `${member.name} loaded a new video`, "info");
       respond(ack, { ok: true, state: publicState(result.room, now()) });
 
@@ -413,6 +466,7 @@ export function registerSocketHandlers(
           const next = setEmbeddedTracks(current, tracks, now());
           if (next.version !== current.version) commit(next);
           const latest = rooms.get(room.roomId) ?? next;
+          if (tracks.durationSec !== null) durations.set(validation.url, tracks.durationSec);
           const total = latest.embeddedAudio.length + latest.embeddedSubtitles.length;
           if (total === 0) return;
           const [audioCached, subtitlesCached] = await Promise.all([
@@ -439,7 +493,8 @@ export function registerSocketHandlers(
             }
             return;
           }
-          ensureTracks(validation.url, latest.embeddedAudio, latest.embeddedSubtitles);
+          if (!config.prepareTracksOnLoad) return;
+          ensureTracks(validation.url, latest.embeddedAudio, latest.embeddedSubtitles, tracks.durationSec);
         })
         .catch(() => undefined);
     });
@@ -644,7 +699,20 @@ export function registerSocketHandlers(
           respond(ack, { ok: true, status: "ready", url: urlFor(roomId, trackIndex) });
           return;
         }
-        const outcome = ensureTracks(videoUrl, room.embeddedAudio, room.embeddedSubtitles);
+        const outcome = ensureTracks(
+          videoUrl,
+          room.embeddedAudio,
+          room.embeddedSubtitles,
+          durations.get(videoUrl) ?? room.duration,
+        );
+        const stored = progressByUrl.get(videoUrl);
+        if (stored) {
+          socket.emit("tracks:progress", {
+            percent: stored.percent,
+            etaSec: stored.etaSec,
+            stalled: stored.stalled || undefined,
+          });
+        }
         if (outcome === "busy") {
           respond(ack, { ok: false, error: "The server is extracting other tracks. Try again shortly." });
           return;
