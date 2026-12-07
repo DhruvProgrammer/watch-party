@@ -140,14 +140,14 @@ function run(command: string, args: string[], timeoutMs: number): Promise<string
 export async function probeMediaTracks(
   url: string,
   timeoutMs = 20_000,
-): Promise<{ audio: EmbeddedAudio[]; subtitles: EmbeddedSubtitle[] }> {
+): Promise<{ audio: EmbeddedAudio[]; subtitles: EmbeddedSubtitle[]; durationSec: number | null }> {
   const output = await run(
     "ffprobe",
     [
       "-v",
       "error",
       "-show_entries",
-      "stream=codec_type,codec_name,start_time:stream_tags=language,title",
+      "format=duration:stream=codec_type,codec_name,start_time:stream_tags=language,title",
       "-of",
       "json",
       url,
@@ -158,7 +158,96 @@ export async function probeMediaTracks(
   return {
     audio: parseAudioTracks(parsed, firstVideoStart(parsed)),
     subtitles: parseSubtitleTracks(parsed),
+    durationSec: parseFormatDuration(parsed),
   };
+}
+
+export function parseFormatDuration(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const format = (payload as { format?: unknown }).format;
+  if (!format || typeof format !== "object") return null;
+  const duration = Number((format as { duration?: unknown }).duration);
+  return Number.isFinite(duration) && duration > 0 ? duration : null;
+}
+
+export interface ExtractionProgress {
+  /** 0 means "indeterminate" (duration unknown); capped at 99 until the pass finishes. */
+  percent: number;
+  etaSec: number | null;
+}
+
+export interface ProgressState {
+  outTimeSec: number;
+  /** Media seconds per wall second, exponentially smoothed. */
+  speed: number;
+  lastSampleAt: number | null;
+  lastOutTimeSec: number;
+}
+
+export function initialProgressState(): ProgressState {
+  return { outTimeSec: 0, speed: 0, lastSampleAt: null, lastOutTimeSec: 0 };
+}
+
+/**
+ * Pure progress reducer: at most one sample per second, EMA speed
+ * (0.8 old / 0.2 new), percent capped at 99, ETA only with a known duration
+ * and a positive speed.
+ */
+export function advanceProgress(
+  state: ProgressState,
+  outTimeSec: number,
+  wallMs: number,
+  durationSec: number | null,
+): { state: ProgressState; progress: ExtractionProgress | null } {
+  const next: ProgressState = { ...state, outTimeSec: Math.max(state.outTimeSec, outTimeSec) };
+  if (next.lastSampleAt !== null && wallMs - next.lastSampleAt < 1000) {
+    return { state: next, progress: null };
+  }
+  if (next.lastSampleAt !== null) {
+    const elapsed = (wallMs - next.lastSampleAt) / 1000;
+    const instant = (next.outTimeSec - next.lastOutTimeSec) / elapsed;
+    if (elapsed > 0 && instant > 0) {
+      next.speed = next.speed === 0 ? instant : next.speed * 0.8 + instant * 0.2;
+    }
+  }
+  next.lastSampleAt = wallMs;
+  next.lastOutTimeSec = next.outTimeSec;
+
+  const percent =
+    durationSec && durationSec > 0
+      ? Math.min(99, Math.max(0, Math.floor((next.outTimeSec / durationSec) * 100)))
+      : 0;
+  const etaSec =
+    durationSec !== null && next.speed > 0
+      ? Math.max(0, (durationSec - next.outTimeSec) / next.speed)
+      : null;
+  return { state: next, progress: { percent, etaSec } };
+}
+
+/** Reads ffmpeg's `-progress pipe:1` stream, buffering split lines. */
+export class ProgressTracker {
+  private state = initialProgressState();
+  private buffer = "";
+
+  constructor(
+    private readonly durationSec: number | null,
+    private readonly onProgress: (progress: ExtractionProgress) => void,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  push(chunk: string): void {
+    this.buffer += chunk;
+    const lines = this.buffer.split("\n");
+    this.buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const match = /^out_time_us=(\d+)/.exec(line.trim());
+      if (!match) continue;
+      const outTimeSec = Number(match[1]) / 1_000_000;
+      const result = advanceProgress(this.state, outTimeSec, this.now(), this.durationSec);
+      this.state = result.state;
+      if (result.progress) this.onProgress(result.progress);
+    }
+  }
 }
 
 export async function subtitleExists(videoUrl: string, trackIndex: number): Promise<boolean> {
@@ -203,12 +292,28 @@ export async function extractMediaTracks(
   url: string,
   audio: EmbeddedAudio[],
   subtitles: EmbeddedSubtitle[],
-  timeoutMs = 0,
+  options: {
+    durationSec?: number | null;
+    onProgress?: (progress: ExtractionProgress) => void;
+    timeoutMs?: number;
+  } = {},
 ): Promise<void> {
   const dir = trackDir(url);
   await mkdir(dir, { recursive: true });
   const outputs: Array<{ tmp: string; final: string }> = [];
-  const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...INPUT_FLAGS, "-i", url];
+  const args = [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-nostdin",
+    "-y",
+    "-progress",
+    "pipe:1",
+    "-nostats",
+    ...INPUT_FLAGS,
+    "-i",
+    url,
+  ];
 
   for (const track of audio) {
     const final = audioFile(url, track.index);
@@ -239,7 +344,34 @@ export async function extractMediaTracks(
   if (outputs.length === 0) return;
 
   try {
-    await run("ffmpeg", args, timeoutMs);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn("ffmpeg", args, { windowsHide: true });
+      const tracker = options.onProgress
+        ? new ProgressTracker(options.durationSec ?? null, options.onProgress)
+        : null;
+      let stderr = "";
+      const timeoutMs = options.timeoutMs ?? 0;
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              child.kill("SIGKILL");
+              reject(new Error("ffmpeg timed out"));
+            }, timeoutMs)
+          : null;
+      child.stdout.on("data", (chunk: Buffer) => tracker?.push(chunk.toString("utf8")));
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString("utf8")).slice(-2000);
+      });
+      child.on("error", (error) => {
+        if (timer) clearTimeout(timer);
+        reject(error);
+      });
+      child.on("close", (code) => {
+        if (timer) clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg exited ${code}: ${stderr.slice(-400)}`));
+      });
+    });
     for (const { tmp, final } of outputs) {
       const info = await stat(tmp);
       if (info.size === 0) throw new Error(`empty output ${final}`);
