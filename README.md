@@ -65,6 +65,7 @@ Copy `.env.example` to `.env` and adjust:
 | `MAX_MEMBERS_PER_ROOM` | `12` | Members per room |
 | `TRUST_PROXY` | `0` | Set to `1` behind Caddy/nginx so per-IP limits read `X-Forwarded-For` |
 | `ALLOW_PRIVATE_MEDIA` | `0` | Allow LAN/loopback video hosts (self-hosted media servers, local tests) |
+| `PREPARE_TRACKS_ON_LOAD` | `1` | Extract audio/subtitle tracks eagerly on video load (`0` = only on request) |
 | `CLIENT_DIST` | `dist/client` | Built client directory |
 
 The server does read video URLs with ffprobe/ffmpeg for track metadata and extraction. Links are validated as `http(s)`, private/LAN hosts are rejected by default (`ALLOW_PRIVATE_MEDIA` opts in), and ffmpeg runs with a protocol whitelist. Video URLs are kept in memory and never logged.
