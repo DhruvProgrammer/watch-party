@@ -28,6 +28,8 @@ export interface RoomController {
   clock: ClockSync;
   subtitleReady: Record<number, { url?: string; error?: string }>;
   audioReady: Record<number, { url?: string; error?: string }>;
+  extraction: { percent: number; etaSec: number | null; stalled: boolean } | null;
+  extractionError: string | null;
   control: (action: "play" | "pause" | "seek", position?: number) => Promise<ControlAck>;
   setVideo: (url: string) => Promise<ControlAck>;
   reportBufferStart: () => void;
@@ -73,6 +75,12 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
   const [selfId, setSelfId] = useState<string>(() => getClientId());
   const [subtitleReady, setSubtitleReady] = useState<Record<number, { url?: string; error?: string }>>({});
   const [audioReady, setAudioReady] = useState<Record<number, { url?: string; error?: string }>>({});
+  const [extraction, setExtraction] = useState<{
+    percent: number;
+    etaSec: number | null;
+    stalled: boolean;
+  } | null>(null);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
 
   const applyState = useCallback((next: RoomState, force = false): void => {
     if (!force) {
@@ -82,6 +90,10 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
       } else if (next.version <= lastVersionRef.current) {
         return;
       }
+    }
+    if (roomRef.current?.videoUrl !== next.videoUrl) {
+      setExtraction(null);
+      setExtractionError(null);
     }
     epochRef.current = next.epoch;
     lastVersionRef.current = next.version;
@@ -175,12 +187,20 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
         ...previous,
         [payload.trackIndex]: { url: payload.url, error: payload.error },
       }));
+      setExtraction(null);
+      if (payload.error) setExtractionError(payload.error);
     };
     const onAudioReady = (payload: { trackIndex: number; url?: string; error?: string }): void => {
       setAudioReady((previous) => ({
         ...previous,
         [payload.trackIndex]: { url: payload.url, error: payload.error },
       }));
+      setExtraction(null);
+      if (payload.error) setExtractionError(payload.error);
+    };
+    const onTracksProgress = (payload: { percent: number; etaSec: number | null; stalled?: boolean }): void => {
+      setExtraction({ percent: payload.percent, etaSec: payload.etaSec, stalled: Boolean(payload.stalled) });
+      setExtractionError(null);
     };
 
     socket.on("connect", onConnect);
@@ -195,6 +215,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     socket.on("signal", onSignal);
     socket.on("subtitle:ready", onSubtitleReady);
     socket.on("audio:ready", onAudioReady);
+    socket.on("tracks:progress", onTracksProgress);
 
     return () => {
       socket.off("connect", onConnect);
@@ -209,6 +230,7 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
       socket.off("signal", onSignal);
       socket.off("subtitle:ready", onSubtitleReady);
       socket.off("audio:ready", onAudioReady);
+      socket.off("tracks:progress", onTracksProgress);
       if (clockTimerRef.current !== null) window.clearInterval(clockTimerRef.current);
       for (const timer of noticeTimersRef.current.values()) window.clearTimeout(timer);
       noticeTimersRef.current.clear();
@@ -331,6 +353,8 @@ export function useRoom(roomId: string, name: string, enabled: boolean): RoomCon
     clock: clockRef.current,
     subtitleReady,
     audioReady,
+    extraction,
+    extractionError,
     control,
     setVideo,
     reportBufferStart,
