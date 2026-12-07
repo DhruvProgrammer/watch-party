@@ -1157,6 +1157,72 @@ select.input {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Extraction progress ---------- */
+
+.extraction {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.extraction.is-compact {
+  padding: 0;
+}
+
+.extraction-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.extraction-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-strong);
+  transition: width 400ms ease;
+}
+
+.extraction-bar.is-indeterminate .extraction-fill {
+  width: 35%;
+  animation: extraction-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes extraction-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+.extraction-text {
+  color: var(--muted-strong);
+  font-size: var(--fs-xs);
+}
+
+.player-progress-strip {
+  padding: var(--space-1) var(--space-2);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .extraction-bar.is-indeterminate .extraction-fill {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+
+  .extraction-fill {
+    transition: none;
+  }
+}
+
 @media (max-width: 767px) {
   .sheet-dialog[open] {
     align-items: flex-end;
