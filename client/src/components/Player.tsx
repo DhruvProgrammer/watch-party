@@ -5,6 +5,7 @@ import { mediaTrackLabel } from "../../../shared/text.ts";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts.ts";
 import type { SubtitleController } from "../hooks/useSubtitles.ts";
 import { formatTime } from "../lib/format.ts";
+import { ExtractionProgress, type ExtractionState } from "./ExtractionProgress.tsx";
 import { Icon } from "./Icon.tsx";
 
 interface AudioTrackLike {
@@ -53,6 +54,9 @@ interface PlayerProps {
   alternateAudio: { url: string; label: string; startOffset: number } | null;
   /** Per-user audio delay in seconds, applied on top of the track offset. */
   audioDelay: number;
+  extraction: ExtractionState | null;
+  extractionError: string | null;
+  onRetryAudio: () => void;
 }
 
 function isIOS(): boolean {
@@ -96,6 +100,9 @@ export function Player({
   preparingAudio,
   alternateAudio,
   audioDelay,
+  extraction,
+  extractionError,
+  onRetryAudio,
 }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -122,6 +129,7 @@ export function Player({
   const [ccMenuOpen, setCcMenuOpen] = useState(false);
   const [pendingSubtitles, setPendingSubtitles] = useState<number[]>([]);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const lastSubtitleRequestRef = useRef<{ index: number; label: string } | null>(null);
   const alternateAudioRef = useRef<HTMLAudioElement>(null);
   const alternateActiveRef = useRef(false);
   alternateActiveRef.current = Boolean(alternateAudio);
@@ -285,6 +293,22 @@ export function Player({
       break;
     }
   }, [subtitleReady, pendingSubtitles, embeddedSubtitles, subtitles.loadUrl]);
+
+  const requestSubtitleTrack = (index: number, label: string): void => {
+    lastSubtitleRequestRef.current = { index, label };
+    setPendingSubtitles((previous) => (previous.includes(index) ? previous : [...previous, index]));
+    void onRequestSubtitle(index).then((result) => {
+      if (result.url) void subtitles.loadUrl(label, result.url);
+      if (result.url || !result.ok) {
+        setPendingSubtitles((previous) => previous.filter((entry) => entry !== index));
+      }
+    });
+  };
+
+  const retrySubtitle = (): void => {
+    const last = lastSubtitleRequestRef.current;
+    if (last) requestSubtitleTrack(last.index, last.label);
+  };
 
   const chooseLanguage = (track: AudioTrackLike): void => {
     const language = track.language || track.label;
@@ -767,6 +791,16 @@ export function Player({
         ) : null}
       </div>
 
+      {preparingAudio || pendingSubtitles.length > 0 ? (
+        <div className="player-progress-strip">
+          <ExtractionProgress
+            progress={extraction}
+            error={extractionError}
+            onRetry={pendingSubtitles.length > 0 ? retrySubtitle : onRetryAudio}
+          />
+        </div>
+      ) : null}
+
       <audio
         ref={alternateAudioRef}
         className="alternate-audio"
@@ -902,15 +936,7 @@ export function Player({
                         setCcMenuOpen(false);
                         return;
                       }
-                      setPendingSubtitles((previous) => [...previous, track.index]);
-                      void onRequestSubtitle(track.index).then((result) => {
-                        if (result.url) void subtitles.loadUrl(label, result.url);
-                        if (result.url || !result.ok) {
-                          setPendingSubtitles((previous) =>
-                            previous.filter((index) => index !== track.index),
-                          );
-                        }
-                      });
+                      requestSubtitleTrack(track.index, label);
                     }}
                   >
                     {label}
@@ -928,6 +954,14 @@ export function Player({
               >
                 Load subtitle file…
               </button>
+              {pendingSubtitles.length > 0 ? (
+                <ExtractionProgress
+                  progress={extraction}
+                  error={extractionError}
+                  onRetry={retrySubtitle}
+                  compact
+                />
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -961,6 +995,14 @@ export function Player({
                     {option.label}
                   </button>
                 ))}
+                {preparingAudio ? (
+                  <ExtractionProgress
+                    progress={extraction}
+                    error={extractionError}
+                    onRetry={onRetryAudio}
+                    compact
+                  />
+                ) : null}
               </div>
             ) : null}
           </div>
