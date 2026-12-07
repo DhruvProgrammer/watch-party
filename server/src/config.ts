@@ -17,6 +17,8 @@ export interface AppConfig {
   trustProxy: boolean;
   /** Allow video URLs on loopback/LAN hosts (self-hosted media, tests). */
   allowPrivateMedia: boolean;
+  /** Start extracting tracks as soon as a video's track list is known. */
+  prepareTracksOnLoad: boolean;
   /** Directory with the built client, or null to serve API only. */
   clientDist: string | null;
   production: boolean;
@@ -50,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxMembersPerRoom: intFromEnv(env.MAX_MEMBERS_PER_ROOM, 12, 2, 100),
     trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
     allowPrivateMedia: env.ALLOW_PRIVATE_MEDIA === "1" || env.ALLOW_PRIVATE_MEDIA === "true",
+    prepareTracksOnLoad: env.PREPARE_TRACKS_ON_LOAD !== "0" && env.PREPARE_TRACKS_ON_LOAD !== "false",
     clientDist: env.CLIENT_DIST?.trim() || "dist/client",
     production,
   };
