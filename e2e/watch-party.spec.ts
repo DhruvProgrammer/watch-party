@@ -353,6 +353,7 @@ test("audio language switches the room to an extracted track", async ({ browser 
   await alice.getByRole("button", { name: "Settings" }).click();
   await expect(alice.getByText("Audio language")).toBeVisible({ timeout: 20_000 });
   await alice.getByRole("button", { name: "Set for everyone" }).nth(1).click();
+  await expect(alice.locator('[role="progressbar"]')).toBeVisible();
   await alice.keyboard.press("Escape");
 
   const alternate = alice.locator("audio.alternate-audio");
@@ -361,6 +362,7 @@ test("audio language switches the room to an extracted track", async ({ browser 
       timeout: 40_000,
     })
     .toBe(true);
+  await expect(alice.locator('[role="progressbar"]')).toHaveCount(0);
   await expect
     .poll(
       () =>
