@@ -8,6 +8,7 @@ import {
   parseRoomInput,
   repairMojibake,
   shiftVtt,
+  shouldShowEta,
   srtToVtt,
 } from "../../shared/text.ts";
 
@@ -136,6 +137,13 @@ describe("subtitle decoding", () => {
 });
 
 describe("subtitle timing", () => {
+  it("shows the ETA only after 15 seconds or 3 percent", () => {
+    expect(shouldShowEta(0, 0)).toBe(false);
+    expect(shouldShowEta(2, 14)).toBe(false);
+    expect(shouldShowEta(3, 1)).toBe(true);
+    expect(shouldShowEta(1, 15)).toBe(true);
+  });
+
   it("shifts cue timestamps without touching the text", () => {
     const vtt = "WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nHi\n";
     expect(shiftVtt(vtt, 2.5)).toContain("00:00:12.500 --> 00:00:14.500");
