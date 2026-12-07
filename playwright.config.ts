@@ -27,6 +27,8 @@ export default defineConfig({
     env: {
       // The E2E fixture video is served from 127.0.0.1.
       ALLOW_PRIVATE_MEDIA: "1",
+      // Keep extraction on demand so the progress UI is deterministic.
+      PREPARE_TRACKS_ON_LOAD: "0",
     },
   },
 });
