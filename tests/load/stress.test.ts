@@ -20,6 +20,7 @@ function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     maxMembersPerRoom: 12,
     trustProxy: false,
     allowPrivateMedia: false,
+    prepareTracksOnLoad: false,
     clientDist: null,
     production: false,
     ...overrides,
