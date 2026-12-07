@@ -67,6 +67,8 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
     requestAudio,
     subtitleReady,
     audioReady,
+    extraction,
+    extractionError,
     onSignal,
     leave,
     dismissNotice,
@@ -285,6 +287,11 @@ export function RoomPage({ roomId, navigate }: RoomPageProps) {
               preparingAudio={preparingAudio}
               alternateAudio={alternateAudio}
               audioDelay={audioDelay}
+              extraction={extraction}
+              extractionError={extractionError}
+              onRetryAudio={() => {
+                if (alternateIndex !== null) void requestAudio(alternateIndex);
+              }}
             />
           ) : (
             <div className="stage-empty">
